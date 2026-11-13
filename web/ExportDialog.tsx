@@ -8,7 +8,7 @@ import { Icon, IconButton } from './icons';
 import { sampleRateLabel } from './ProjectBrowser';
 import { formatDuration } from './view-helpers';
 
-export type ExportFormat = 'wav' | 'json';
+export type ExportFormat = 'wav' | 'ogg' | 'midi' | 'stems' | 'json';
 
 interface FormatSpec {
   id: ExportFormat;
@@ -21,30 +21,23 @@ interface FormatSpec {
   kinds?: AssetKind[];
   /** Shows the facts of the document above the audio preview. */
   summary?: boolean;
+  /** Rendered audio, so sample rate, channels and the loop shape apply. */
+  audio?: boolean;
 }
 
 /** Every export format in the order of the list. A new format needs an entry here and its `format` value on the server. */
 export const EXPORT_FORMATS: FormatSpec[] = [
-  {
-    id: 'wav',
-    icon: 'wave',
-    title: msg('WAV-Audio'),
-    description: msg('Unkomprimiert, für jede Engine und jedes Schnittprogramm'),
-    extension: 'wav',
-  },
-  {
-    id: 'json',
-    icon: 'folder',
-    title: msg('Sonator-Dokument'),
-    description: msg('JSON zum Weiterbearbeiten oder Importieren'),
-    extension: 'sonator.json',
-    summary: true,
-  },
+  { id: 'wav', icon: 'wave', title: msg('WAV-Audio'), description: msg('Unkomprimiert, für jede Engine und jedes Schnittprogramm'), extension: 'wav', audio: true },
+  { id: 'ogg', icon: 'speaker', title: msg('Ogg Vorbis'), description: msg('Komprimiert für kleine Spiel-Builds, Loops bleiben nahtlos'), extension: 'ogg', audio: true },
+  { id: 'stems', icon: 'layers', title: msg('Stems'), description: msg('Eine WAV-Datei pro Spur zum Abmischen'), extension: 'wav', kinds: ['music'], audio: true },
+  { id: 'midi', icon: 'piano', title: msg('MIDI'), description: msg('Noten, Tempo und Tonart ohne Klänge'), extension: 'mid', kinds: ['music'], summary: true },
+  { id: 'json', icon: 'folder', title: msg('Sonator-Dokument'), description: msg('JSON zum Weiterbearbeiten oder Importieren'), extension: 'sonator.json', summary: true },
 ];
 
+type Loop = 'off' | 'cut' | 'wrap';
 /** Choices that are remembered for the next export. */
-interface Options { format: ExportFormat }
-const DEFAULTS: Options = { format: 'wav' };
+interface Options { format: ExportFormat; bitDepth: 16 | 24; channels: 1 | 2; quality: number; loop: Loop; sampleRate: 0 | 44100 | 48000 }
+const DEFAULTS: Options = { format: 'wav', bitDepth: 16, channels: 2, quality: 5, loop: 'off', sampleRate: 0 };
 const STORAGE = 'sonator.export';
 const loadOptions = (): Options => {
   try { return { ...DEFAULTS, ...JSON.parse(window.localStorage.getItem(STORAGE) ?? '{}') }; } catch { return DEFAULTS; }
@@ -78,7 +71,7 @@ interface ExportDialogProps {
   onClose: () => void;
 }
 
-/** Export window: choose a format, listen to the result, then download its files. */
+/** Export window: choose a format and its options, listen to the asset, then download the files. */
 export function ExportDialog({ asset, document, revisions, sampleRate, initialFormat, onClose }: ExportDialogProps) {
   const t = useT();
   const locale = localeOf(useLanguage());
@@ -95,14 +88,33 @@ export function ExportDialog({ asset, document, revisions, sampleRate, initialFo
     try { window.localStorage.setItem(STORAGE, JSON.stringify(options)); } catch { /* Defaults next time. */ }
   }, [options]);
   const format = EXPORT_FORMATS.find(item => item.id === options.format)!;
-  const duration = formatDuration(asset.info.durationSec, locale);
+  const music = document.kind === 'music' ? document : null;
+  const loopable = !!music && !!format.audio;
+  const loop: Loop = loopable ? options.loop : 'off';
+  const rate = options.sampleRate || sampleRate;
+  const loopBars = music ? music.loop ?? { from: 1, to: music.bars } : null;
+  const seconds = music && loop !== 'off' && loopBars
+    ? (loopBars.to - loopBars.from + 1) * 60 / music.bpm * 4 * music.timeSignature[0] / music.timeSignature[1]
+    : asset.info.durationSec;
+  const duration = formatDuration(seconds, locale);
 
   // Every format names its files; the list below the preview links to exactly these.
   const files = useMemo((): ExportFile[] => {
-    const url = exportUrl(asset.id, { format: format.id });
-    const detail = format.id === 'wav' ? `${duration} · ${sampleRateLabel(sampleRate)}` : t('Dokument dieses Assets');
-    return [{ name: `${base}.${format.extension}`, url, detail }];
-  }, [asset.id, base, format, duration, sampleRate, t]);
+    const params = {
+      format: format.id,
+      ...(format.audio ? { channels: options.channels, ...(options.sampleRate ? { sampleRate: options.sampleRate } : {}) } : {}),
+      ...(format.id === 'wav' || format.id === 'stems' ? { bitDepth: options.bitDepth } : {}),
+      ...(format.id === 'ogg' ? { quality: options.quality } : {}),
+      ...(loop !== 'off' ? { loop } : {}),
+    };
+    const detail = format.audio ? `${duration} · ${sampleRateLabel(rate)} · ${options.channels === 1 ? t('Mono') : t('Stereo')}` : t('Dokument dieses Assets');
+    if (format.id === 'stems' && music) {
+      return music.tracks.filter(track => !track.muted && track.clips.length).map(track => ({
+        name: `${base}.${fileBase(track.id).slice(0, 40)}.wav`, url: exportUrl(asset.id, { ...params, track: track.id }), detail: `${track.name} · ${detail}`,
+      }));
+    }
+    return [{ name: `${base}.${format.extension}`, url: exportUrl(asset.id, params), detail }];
+  }, [asset.id, base, format, options, loop, music, duration, rate, t]);
 
   const download = async () => {
     setDownloading(true);
@@ -147,9 +159,28 @@ export function ExportDialog({ asset, document, revisions, sampleRate, initialFo
       <div className="export-main">
         <div className="export-options">
           <Field label={t('Dauer')}><span className="export-value">{duration}</span></Field>
-          {format.id === 'wav' && <Field label={t('Abtastrate')}>
-            <span className="export-value">{sampleRateLabel(sampleRate)}</span>
-            <span className="export-hint">{t('Aus dem Klangprofil des Projekts')}</span>
+          {format.audio && <Field label={t('Abtastrate')}>
+            <Segments value={options.sampleRate} onChange={value => set({ sampleRate: value })} options={[
+              [0, t('Projekt ({rate})', { rate: sampleRateLabel(sampleRate) })], [44100, '44.1 kHz'], [48000, '48 kHz'],
+            ]}/>
+          </Field>}
+          {format.audio && <Field label={t('Kanäle')}>
+            <Segments value={options.channels} onChange={value => set({ channels: value })} options={[[2, t('Stereo')], [1, t('Mono')]]}/>
+          </Field>}
+          {(format.id === 'wav' || format.id === 'stems') && <Field label={t('Bittiefe')}>
+            <Segments value={options.bitDepth} onChange={value => set({ bitDepth: value })} options={[[16, '16 bit'], [24, '24 bit']]}/>
+          </Field>}
+          {format.id === 'ogg' && <Field label={t('Qualität')}>
+            <input type="range" min={0} max={10} step={1} value={options.quality} onChange={event => set({ quality: Number(event.target.value) })} aria-valuetext={String(options.quality)}/>
+            <span className="export-value">{options.quality}</span>
+            <span className="export-hint">{t('5 klingt für Spielaudio transparent; höher wird größer.')}</span>
+          </Field>}
+          {loopable && <Field label={t('Loop')}>
+            <Segments value={options.loop} onChange={value => set({ loop: value })} options={[['off', t('Ganzer Song')], ['wrap', t('Nahtloser Loop')], ['cut', t('Loop-Bereich')]]}/>
+            <span className="export-hint">{options.loop === 'wrap'
+              ? t('Der Nachhall am Ende wird an den Anfang gelegt: die Datei wiederholt sich lückenlos in jeder Engine.')
+              : options.loop === 'cut' ? t('Genau der Loop-Bereich, ohne Nachhall.')
+                : t('Der ganze Song mit Ausklang; ein Loop-Bereich wird als Loop-Punkt in die WAV geschrieben.')}</span>
           </Field>}
         </div>
         <div className="export-preview">
@@ -169,6 +200,7 @@ export function ExportDialog({ asset, document, revisions, sampleRate, initialFo
         {files.map(file => <li key={file.name}>
           <Icon name="download" size={13}/><a href={file.url} download={file.name}>{file.name}</a>{file.detail && <span>{file.detail}</span>}
         </li>)}
+        {!files.length && <li className="export-empty">{t('Keine hörbare Spur mit Clips.')}</li>}
       </ul>
       <div className="modal-actions">
         <button className="button" type="button" onClick={onClose}>{t('Abbrechen')}</button>
@@ -184,4 +216,13 @@ export function ExportDialog({ asset, document, revisions, sampleRate, initialFo
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return <div className="export-field"><span className="export-label">{label}</span><div className="export-control">{children}</div></div>;
+}
+
+function Segments<V extends string | number>({ value, options, onChange }: { value: V; options: [V, string][]; onChange(value: V): void }) {
+  return <div className="segmented" role="radiogroup">
+    {options.map(([option, label]) => <button
+      type="button" key={String(option)} role="radio" aria-checked={option === value} className={option === value ? 'selected' : ''}
+      onClick={() => onChange(option)}
+    >{label}</button>)}
+  </div>;
 }

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { AssetDetail, AudioDocument, EditScope, Operation, PresetCatalog, Project } from '../src/types';
+import type { AssetDetail, AudioDocument, EditScope, Operation, Patch, PresetCatalog, Project } from '../src/types';
 import type { Menu } from './MenuBar';
 import type { Settings } from './settings';
 import type { Shortcut } from './view-helpers';
@@ -65,5 +65,7 @@ export interface EditorProps<D extends AudioDocument = AudioDocument> {
    * gesture such as dragging a note. Set it back to false when the gesture ends; the shell then catches up.
    */
   holdExternalChanges(active: boolean): void;
+  /** Keeps a patch in the project's instrument bank under a name; resolves to true when it was saved. */
+  saveInstrument(name: string, patch: Patch): Promise<boolean>;
   slots: EditorSlots;
 }

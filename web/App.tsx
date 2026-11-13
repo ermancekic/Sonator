@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
-  ApplyRequest, ApplyResult, Asset, AssetDetail, AssetKind, CreateAssetInput, EditScope, McpStatus, Operation, PresetCatalog, Project,
-  Revision, RevisionSummary,
+  ApplyRequest, ApplyResult, Asset, AssetDetail, AssetKind, CreateAssetInput, EditScope, McpStatus, Operation, Patch, PresetCatalog, Project,
+  Revision, RevisionSummary, SoundProfile,
 } from '../src/types';
 import { api, projectExportUrl, requestId } from './api';
 import type { ApiError } from './api';
@@ -19,6 +19,7 @@ import { McpDialog, mcpLabel } from './McpDialog';
 import { MenuBar } from './MenuBar';
 import type { Menu, MenuEntry } from './MenuBar';
 import { MusicEditor } from './MusicEditor';
+import { ProfileDialog } from './ProfileDialog';
 import { ProjectBrowser } from './ProjectBrowser';
 import { SettingsDialog } from './SettingsDialog';
 import { loadSettings, resetPanelSizes, saveSettings } from './settings';
@@ -28,11 +29,11 @@ import { Alerts, AssetDetails, EditorHeading, EmptyEditor, HistoryList, ProfileS
 import { resolveShortcut } from './view-helpers';
 
 type Dialog = 'projects' | 'project' | 'asset' | 'variant' | 'delete-asset' | 'delete-project' | 'shortcuts' | 'mcp' | 'export' | 'settings'
-  | 'about' | null;
+  | 'about' | 'profile' | null;
 /** Dialogs that only show or change interface state, so they stay available while a request runs. */
 const PASSIVE_DIALOGS: Dialog[] = ['shortcuts', 'mcp', 'projects', 'settings', 'about'];
 /** Dialogs about the open asset or project; they close when it goes away. */
-const BOUND_DIALOGS: Dialog[] = ['delete-asset', 'delete-project', 'variant', 'export'];
+const BOUND_DIALOGS: Dialog[] = ['delete-asset', 'delete-project', 'variant', 'export', 'profile'];
 
 // Sliders and checkboxes take no text, so shortcuts keep working while one has the focus.
 const TEXT_ENTRY = 'textarea, select, [contenteditable]:not([contenteditable="false"]), '
@@ -130,6 +131,27 @@ export default function App() {
     setNotice(message);
     noticeTimer.current = window.setTimeout(() => setNotice(''), 4500);
   }, []);
+
+  /** Renames the open project or replaces its sound profile; resolves to an error message, or null on success. */
+  const saveProject = async (changes: { name?: string; profile?: SoundProfile }): Promise<string | null> => {
+    const current = projects.find(item => item.id === projectIdRef.current);
+    if (!current) return t('Kein Projekt geöffnet.');
+    try {
+      const updated = await api<Project>(`/projects/${current.id}`, changes, 'PATCH');
+      setProjects(list => list.map(item => item.id === updated.id ? updated : item));
+      return null;
+    } catch (e) { return (e as Error).message; }
+  };
+  /** Keeps a patch in the project's instrument bank, replacing one of the same name. */
+  const saveInstrument = useLatest(async (name: string, patch: Patch): Promise<boolean> => {
+    const current = projects.find(item => item.id === projectIdRef.current);
+    if (!current) return false;
+    const bank = [...current.profile.bank.filter(entry => entry.name !== name), { name, patch }];
+    const problem = await saveProject({ profile: { ...current.profile, bank } });
+    if (problem) { setError(problem); return false; }
+    flash(t('Instrument {name} im Projekt gespeichert', { name }));
+    return true;
+  });
 
   // -------------------------------------------------------------------------------------------------------------------
   // Loading projects, assets and revisions
@@ -670,6 +692,7 @@ export default function App() {
       { label: t('Projekte …'), action: () => showDialog('projects') },
       { label: t('Projekt importieren …'), disabled: busy, action: () => projectFileRef.current?.click() },
       { label: t('Projekt exportieren'), disabled: !project, action: exportProject },
+      { label: t('Klangprofil …'), disabled: !project || busy, action: () => showDialog('profile') },
       'separator',
       { label: t('Exportieren …'), shortcut: keys('E'), disabled: !detail, action: () => openExport() },
       { label: t('Asset löschen …'), disabled: !detail || !ready, action: () => openDelete('delete-asset') },
@@ -746,7 +769,7 @@ export default function App() {
           onUpdate={changes => void updateAsset(changes)}
           onExport={() => openExport()}
         />
-        <ProfileSummary project={project}/>
+        <ProfileSummary project={project} onEdit={() => showDialog('profile')}/>
       </>,
       statusLeft: <StatusLeft busy={busy} loading={loading} past={viewingPast} connected={connected}/>,
     };
@@ -754,7 +777,7 @@ export default function App() {
       project, presets, detail,
       document: viewRevision?.document ?? detail.revision.document,
       editable, busy, apply, undo, redo, canUndo, canRedo, settings, externalChange,
-      setMenus, setShortcuts, holdExternalChanges, slots,
+      setMenus, setShortcuts, holdExternalChanges, saveInstrument, slots,
     };
   }
   const mcpRunning = connected && !!mcpStatus?.running;
@@ -839,6 +862,9 @@ export default function App() {
     </Modal>}
     {dialog === 'settings' && <Modal modalRef={modalRef} labelledBy="settings-title" className="settings-modal" onDismiss={closeDialog}>
       <SettingsDialog settings={settings} onChange={setSettings} onResetLayout={resetPanelSizes} onClose={closeDialog}/>
+    </Modal>}
+    {dialog === 'profile' && project && <Modal modalRef={modalRef} labelledBy="profile-title" className="profile-modal" onDismiss={closeDialog}>
+      <ProfileDialog key={project.id} project={project} presets={presets} busy={busy} onSave={saveProject} onClose={closeDialog}/>
     </Modal>}
     {dialog === 'about' && <Modal modalRef={modalRef} labelledBy="about-title" className="about-modal" onDismiss={closeDialog}>
       <AboutDialog onClose={closeDialog}/>

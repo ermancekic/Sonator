@@ -12,15 +12,18 @@ import { analyzeSong, type StemLevel } from './song-analysis.js';
 import { AppError, type Store } from './store.js';
 import { noteName, scalePitchClasses, usesFlats } from './theory.js';
 import { encodeWav } from './wav.js';
+import { encodeOgg } from './encode.js';
 import type { AnalysisReport, Asset, Issue, MusicDocument, Project, Renderer, Revision } from './types.js';
 
 export interface Rendered { left: Float32Array; right: Float32Array; sampleRate: number; report: AnalysisReport }
 export interface ExportFile { name: string; mime: string; bytes: Buffer; format: string }
-export const EXPORT_FORMATS = ['wav', 'json', 'midi', 'stems'] as const;
+export const EXPORT_FORMATS = ['wav', 'ogg', 'json', 'midi', 'stems'] as const;
 export interface ExportOptions {
   format: (typeof EXPORT_FORMATS)[number];
   bitDepth?: 16 | 24;
   channels?: 1 | 2;
+  /** Ogg Vorbis quality 0-10. */
+  quality?: number;
   sampleRate?: 44100 | 48000;
   /**
    * Music only. off (default): the whole song with its ring-out. cut: exactly the loop region. wrap: the loop region
@@ -241,18 +244,23 @@ export class Studio {
     const { asset, revision } = this.store.getAsset(assetId);
     const { document } = revision;
     const stem = base ?? (safeName(asset.name) || 'asset');
-    const wav = (name: string, audio: { left: Float32Array; right: Float32Array; loop?: { start: number; end: number } }, rate: number): ExportFile =>
+    type Audio = { left: Float32Array; right: Float32Array; loop?: { start: number; end: number } };
+    const wav = (name: string, audio: Audio, rate: number): ExportFile =>
       ({ name, mime: 'audio/wav', format: options.format, bytes: Buffer.from(encodeWav(audio.left, audio.right, rate, { bitDepth: options.bitDepth, channels: options.channels, loop: audio.loop })) });
+    // A WAV or, for ogg, the same audio as Ogg Vorbis; loop points exist only in WAV.
+    const audioFile = async (name: string, audio: Audio, rate: number): Promise<ExportFile> => options.format === 'ogg'
+      ? { name: `${name}.ogg`, mime: 'audio/ogg', format: 'ogg', bytes: Buffer.from(await encodeOgg(audio.left, audio.right, rate, { quality: options.quality, channels: options.channels })) }
+      : wav(`${name}.wav`, audio, rate);
     if (options.format === 'json') {
       return { asset, revision, files: [{ name: `${stem}.sonator.json`, mime: 'application/json', format: 'json', bytes: Buffer.from(JSON.stringify(this.store.exportAsset(assetId), null, 2)) }] };
     }
     if (!revision.validation.valid) throw new AppError('INVALID_DOCUMENT', 'This revision is structurally invalid and cannot be exported.');
     const rate = options.sampleRate ?? this.store.getProject(asset.projectId).profile.sampleRate;
     if (document.kind === 'sfx') {
-      if (options.format !== 'wav') throw new AppError('WRONG_KIND', `${options.format} exports exist for music only; a sound effect exports as wav or json.`);
+      if (options.format !== 'wav' && options.format !== 'ogg') throw new AppError('WRONG_KIND', `${options.format} exports exist for music only; a sound effect exports as wav, ogg or json.`);
       if (options.loop && options.loop !== 'off') throw new AppError('WRONG_KIND', 'loop applies to music only.');
       const audio = options.sampleRate ? await this.drain(createRenderer(document, rate)) : await this.render(assetId);
-      return { asset, revision, files: [wav(`${stem}.wav`, { left: audio.left, right: audio.right }, rate)] };
+      return { asset, revision, files: [await audioFile(stem, { left: audio.left, right: audio.right }, rate)] };
     }
     if (options.format === 'midi') return { asset, revision, files: [{ name: `${stem}.mid`, mime: 'audio/midi', format: 'midi', bytes: Buffer.from(encodeMidi(document)) }] };
     if (options.format === 'stems') {
@@ -263,6 +271,6 @@ export class Studio {
       for (const track of tracks) files.push(wav(`${stem}.${safeName(track.id, 40)}.wav`, await this.songAudio(document, rate, options.loop, [track.id]), rate));
       return { asset, revision, files };
     }
-    return { asset, revision, files: [wav(`${stem}.wav`, await this.songAudio(document, rate, options.loop), rate)] };
+    return { asset, revision, files: [await audioFile(stem, await this.songAudio(document, rate, options.loop), rate)] };
   }
 }

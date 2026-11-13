@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import { decodeWav } from '../src/wav.js';
+import { readOggInfo } from '../src/encode.js';
 import type { AnalysisReport, ApplyRequest, ApplyResult, Asset, AssetDetail, McpStatus, PresetCatalog, Project, Revision, RevisionSummary, SoundRun } from '../src/types.js';
 import { call, callError, closeAll, mcpHeaders, open, rpc, setup, type ToolResult } from './helpers.js';
 
@@ -93,6 +94,11 @@ describe('local REST editing', () => {
     const exported = await app.inject(`${base}/export?format=wav&bitDepth=24&channels=1&sampleRate=48000`);
     expect(exported.headers['content-disposition']).toBe('attachment; filename="Pickup.wav"');
     expect(decodeWav(exported.rawPayload)).toMatchObject({ sampleRate: 48000, channels: 1, bitDepth: 24 });
+    const ogg = await app.inject(`${base}/export?format=ogg&channels=1&quality=3`);
+    expect(ogg.headers['content-type']).toBe('audio/ogg');
+    expect(ogg.headers['content-disposition']).toBe('attachment; filename="Pickup.ogg"');
+    expect(readOggInfo(ogg.rawPayload)).toMatchObject({ channels: 1, sampleRate: 44100, frames: wav.frames });
+    expect((await app.inject(`${base}/export?format=midi`)).json().error.code).toBe('WRONG_KIND');
     const json = await app.inject(`${base}/export?format=json`);
     expect(json.headers['content-disposition']).toBe('attachment; filename="Pickup.sonator.json"');
     expect(json.json()).toMatchObject({ kind: 'sonator-project', assets: [{ id: detail.asset.id }] });
@@ -372,6 +378,10 @@ describe('MCP', () => {
       expect(wrapped.frames).toBe(loopFrames);
       expect(wrapped.loop).toEqual({ start: 0, end: loopFrames });
       expect(decodeWav(readFileSync((await call<{ path: string }>(app, 'export_asset', { assetId, outputDir: dir, fileName: 'cut', loop: 'cut' })).path)).frames).toBe(loopFrames);
+      // Ogg Vorbis keeps the exact length, so the wrapped loop stays seamless in a compressed build too.
+      const ogg = await call<{ path: string }>(app, 'export_asset', { assetId, outputDir: dir, fileName: 'loop', format: 'ogg', loop: 'wrap', quality: 4 });
+      expect(ogg.path).toBe(join(dir, 'loop.ogg'));
+      expect(readOggInfo(readFileSync(ogg.path))).toMatchObject({ channels: 2, sampleRate: 44100, frames: loopFrames });
       const stems = await call<{ files: { path: string; downloadUrl: string }[] }>(app, 'export_asset', { assetId, format: 'stems', outputDir: dir });
       expect(stems.files.map(file => file.path)).toEqual(['lead', 'bass', 'drums'].map(track => join(dir, `Level_1.${track}.wav`)));
       expect(stems.files[2].downloadUrl).toContain('format=stems&track=drums');

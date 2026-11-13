@@ -145,6 +145,7 @@ export async function createApp(options: { databasePath?: string; dataDir?: stri
       channels: z.coerce.number().pipe(z.union([z.literal(1), z.literal(2)])).optional(),
       sampleRate: z.coerce.number().pipe(z.union([z.literal(44100), z.literal(48000)])).optional(),
       loop: z.enum(['off', 'cut', 'wrap']).optional(), track: z.string().min(1).max(100).optional(),
+      quality: z.coerce.number().int().min(0).max(10).optional(),
     }).strict().parse(request.query);
     const { files } = await studio.buildExport(request.params.id, query);
     const [file] = files;

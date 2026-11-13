@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { SCALE_NAMES } from '../src/theory';
-import type { DrumLane, MusicDocument, Operation, PatchValue, PresetInfo, Track } from '../src/types';
+import type { DrumLane, MusicDocument, Operation, Patch, PatchValue, PresetInfo, Track } from '../src/types';
 import { lastUsedBar } from './arrangement-helpers';
 import { useT } from './i18n';
 import { Icon, IconButton } from './icons';
@@ -33,9 +33,9 @@ function NameField({ value, disabled, onCommit }: { value: string; disabled: boo
 }
 
 /** Name, instrument or kit of the selected track. */
-export function TrackProperties({ track, editable, instruments, kits, commit, preview, auditionLane }: {
+export function TrackProperties({ track, editable, instruments, kits, commit, preview, auditionLane, saveInstrument }: {
   track: Track; editable: boolean; instruments: PresetInfo[] | undefined; kits: PresetInfo[] | undefined;
-  commit: Commit; preview: Preview; auditionLane(lane: DrumLane): void;
+  commit: Commit; preview: Preview; auditionLane(lane: DrumLane): void; saveInstrument(name: string, patch: Patch): Promise<boolean>;
 }) {
   const t = useT();
   const disabled = !editable || track.locked;
@@ -60,7 +60,7 @@ export function TrackProperties({ track, editable, instruments, kits, commit, pr
     </div>
     {track.kind === 'synth'
       ? <PatchEditor
-        patch={track.patch} disabled={disabled} presets={instruments}
+        patch={track.patch} disabled={disabled} presets={instruments} onSave={name => saveInstrument(name, track.patch)}
         onPreview={patchPreview()}
         onCommit={params => commit([{ op: 'patch_params', trackId: track.id, params }], t('Klang geändert'))}
         onPreset={name => commit([{ op: 'set_instrument', trackId: track.id, preset: name }], t('Instrument {name} geladen', { name }))}
@@ -71,7 +71,7 @@ export function TrackProperties({ track, editable, instruments, kits, commit, pr
           <IconButton icon="play" label={t('{name} anhören', { name: lane.name })} onClick={event => { event.preventDefault(); auditionLane(lane); }}/>
         </summary>
         <PatchEditor
-          patch={lane.patch} disabled={disabled} presets={instruments} open={['amp']}
+          patch={lane.patch} disabled={disabled} presets={instruments} open={['amp']} onSave={name => saveInstrument(name, lane.patch)}
           onPreview={patchPreview(lane.id)}
           onCommit={params => commit([{ op: 'patch_params', trackId: track.id, laneId: lane.id, params }], t('Klang geändert'))}
           onPreset={name => commit([{ op: 'set_instrument', trackId: track.id, laneId: lane.id, preset: name }], t('Instrument {name} geladen', { name }))}

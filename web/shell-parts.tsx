@@ -194,8 +194,8 @@ export function AssetDetails({ detail, validation, ready, onUpdate, onExport }: 
   </section>;
 }
 
-/** Inspector section: what the project's sound profile asks of its assets. Read-only. */
-export function ProfileSummary({ project }: { project: Project }) {
+/** Inspector section: what the project's sound profile asks of its assets. */
+export function ProfileSummary({ project, onEdit }: { project: Project; onEdit(): void }) {
   const t = useT();
   const { profile } = project;
   const { defaults, loudness, constraints } = profile;
@@ -217,7 +217,10 @@ export function ProfileSummary({ project }: { project: Project }) {
       <p>{t('Vorgaben des Projekts für alle Assets.')}</p>
       <Facts facts={facts}/>
       {profile.direction && <p className="profile-direction">{profile.direction}</p>}
-      <a className="button small" href={projectExportUrl(project.id)}><Icon name="download" size={13}/> {t('Projekt exportieren')}</a>
+      <div className="button-row">
+        <button className="button small" onClick={onEdit}><Icon name="sliders" size={13}/> {t('Bearbeiten …')}</button>
+        <a className="button small" href={projectExportUrl(project.id)}><Icon name="download" size={13}/> {t('Projekt exportieren')}</a>
+      </div>
     </details>
   </section>;
 }

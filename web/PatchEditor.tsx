@@ -16,6 +16,30 @@ export interface PatchEditorProps {
   onPreset?(name: string): void;
   /** Groups that start open; the others are folded. */
   open?: ParamSpec['group'][];
+  /** Keeps the patch in the project's instrument bank under a name. */
+  onSave?(name: string): Promise<boolean> | void;
+}
+
+/** Bank names are IDs: letters, digits, - and _. */
+export const bankName = (text: string) => text.trim().replace(/\s+/g, '-').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100);
+
+function SaveToBank({ disabled, onSave }: { disabled?: boolean; onSave(name: string): Promise<boolean> | void }) {
+  const t = useT();
+  const [name, setName] = useState<string | null>(null);
+  if (name === null) {
+    return <div className="param-row"><span/>
+      <button type="button" className="link-button bank-open" disabled={disabled} onClick={() => setName('')}>{t('Im Projekt speichern …')}</button>
+    </div>;
+  }
+  const clean = bankName(name);
+  const save = () => { if (clean) void Promise.resolve(onSave(clean)).then(() => setName(null)); };
+  return <label className="param-row"><span>{t('Name')}</span>
+    <span className="bank-save">
+      <input type="text" autoFocus value={name} placeholder={t('z. B. held-lead')} onChange={event => setName(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); save(); } if (event.key === 'Escape') setName(null); }}/>
+      <button type="button" className="button small" disabled={!clean} onClick={save}>{t('Speichern')}</button>
+    </span>
+  </label>;
 }
 
 const SLIDER_STEPS = 1000;
@@ -77,7 +101,7 @@ export function ParamSlider({ spec, value, label, format, disabled, onPreview, o
 }
 
 /** Sliders, switches and choices for every parameter of a patch, grouped in signal order. */
-export function PatchEditor({ patch, disabled, onPreview, onCommit, presets, onPreset, open = ['osc1', 'amp'] }: PatchEditorProps) {
+export function PatchEditor({ patch, disabled, onPreview, onCommit, presets, onPreset, open = ['osc1', 'amp'], onSave }: PatchEditorProps) {
   const t = useT();
   const [steps, setSteps] = useState<string | null>(null);
   const control = (spec: ParamSpec) => {
@@ -126,6 +150,7 @@ export function PatchEditor({ patch, disabled, onPreview, onCommit, presets, onP
         </optgroup>)}
       </select>
     </label>}
+    {onSave && <SaveToBank disabled={disabled} onSave={onSave}/>}
     {PARAM_GROUPS.map(group => {
       const specs = PATCH_PARAMS.filter(spec => spec.group === group.id);
       // An oscillator that is switched off, or a filter set to "off", folds away its remaining controls.

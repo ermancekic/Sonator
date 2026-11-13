@@ -35,7 +35,7 @@ const randomSeed = () => Math.floor(Math.random() * 0xffffffff);
  * properties of the selected layer with its patch on the right. Every finished gesture is one revision.
  */
 export function SfxEditor(props: EditorProps<SfxDocument>) {
-  const { project, presets, detail, document, editable, apply, undo, redo, canUndo, canRedo, settings, externalChange, setMenus, setShortcuts, holdExternalChanges, slots } = props;
+  const { project, presets, detail, document, editable, apply, undo, redo, canUndo, canRedo, settings, externalChange, setMenus, setShortcuts, holdExternalChanges, saveInstrument, slots } = props;
   const t = useT();
   const locale = localeOf(useLanguage());
   const sampleRate = project.profile.sampleRate;
@@ -57,6 +57,11 @@ export function SfxEditor(props: EditorProps<SfxDocument>) {
     catch { return document; }
   }, [document, preview, project.profile]);
   const selected = shown.layers.find(layer => layer.id === selectedId) ?? shown.layers[0];
+  // The project's own instruments come first; the server resolves names in the same order.
+  const instruments = useMemo(() => [
+    ...project.profile.bank.map(entry => ({ name: entry.name, group: t('Projekt'), description: '' })),
+    ...(presets?.instruments ?? []),
+  ], [project.profile.bank, presets, t]);
   const seconds = (value: number) => formatDuration(value, locale);
 
   // Render, analyse and draw off the main thread whenever the sound changes; older answers are dropped.
@@ -255,7 +260,7 @@ export function SfxEditor(props: EditorProps<SfxDocument>) {
           })}
         </div>
         <PatchEditor
-          patch={selected.patch} disabled={!canEdit} presets={presets?.instruments}
+          patch={selected.patch} disabled={!canEdit} presets={instruments} onSave={name => saveInstrument(name, selected.patch)}
           onPreview={params => previewWith(params ? [{ op: 'patch_params', layerId: selected.id, params }] : null)}
           onCommit={params => void commit([{ op: 'patch_params', layerId: selected.id, params }], t('Klang geändert'))}
           onPreset={name => void commit([{ op: 'set_instrument', layerId: selected.id, preset: name }], t('Instrument {name} geladen', { name }))}

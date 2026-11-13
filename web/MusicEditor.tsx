@@ -29,7 +29,8 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
  */
 export function MusicEditor(props: EditorProps<MusicDocument>) {
   const {
-    project, presets, document, editable, apply, undo, redo, canUndo, canRedo, settings, externalChange, setMenus, setShortcuts, holdExternalChanges, slots,
+    project, presets, document, editable, apply, undo, redo, canUndo, canRedo, settings, externalChange, setMenus, setShortcuts, holdExternalChanges,
+    saveInstrument, slots,
   } = props;
   const t = useT();
   const sampleRate = project.profile.sampleRate;
@@ -71,6 +72,11 @@ export function MusicEditor(props: EditorProps<MusicDocument>) {
   const scale = useMemo(() => scalePitchClasses(shown.key.tonic, shown.key.scale), [shown.key.tonic, shown.key.scale]);
   const only = useMemo(() => soloFilter(shown, solo), [shown, solo]);
   const canEditTrack = editable && !!track && !track.locked;
+  // The project's own instruments come first; the server resolves names in the same order.
+  const instruments = useMemo(() => [
+    ...project.profile.bank.map(entry => ({ name: entry.name, group: t('Projekt'), description: '' })),
+    ...(presets?.instruments ?? []),
+  ], [project.profile.bank, presets, t]);
   const selectedNotes = pattern?.notes.filter(note => selection.has(noteKey(note))) ?? [];
   const noteCount = shown.tracks.reduce((sum, entry) => sum + entry.patterns.reduce((count, item) => count + item.notes.length, 0), 0);
 
@@ -429,7 +435,7 @@ export function MusicEditor(props: EditorProps<MusicDocument>) {
     </section>
     {settings.showInspector && <Inspector slots={slots}>
       {track && <TrackProperties
-        track={track} editable={editable} instruments={presets?.instruments} kits={presets?.kits}
+        track={track} editable={editable} instruments={instruments} kits={presets?.kits} saveInstrument={saveInstrument}
         commit={(operations, label) => void commit(operations, label)} preview={previewWith} auditionLane={lane => auditionLane(lane)}
       />}
       <SongSettings doc={shown} editable={editable} commit={(operations, label) => void commit(operations, label)}/>
