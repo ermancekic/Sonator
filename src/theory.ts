@@ -56,6 +56,9 @@ export function scalePitchClasses(tonic: string, scale: string): Set<number> | n
   return new Set(steps.map(step => (root + step) % 12));
 }
 
+/** A pitch class belongs to the harmony when it carries at least this share of what sounds; less is a passing tone. */
+export const CHORD_TONE_SHARE = 0.1;
+
 // Chord shapes by interval set above the root, most specific first.
 const CHORDS: [string, number[]][] = [
   ['maj7', [0, 4, 7, 11]], ['7', [0, 4, 7, 10]], ['m7', [0, 3, 7, 10]], ['mMaj7', [0, 3, 7, 11]], ['m7b5', [0, 3, 6, 10]], ['dim7', [0, 3, 6, 9]],
@@ -78,7 +81,7 @@ export function nameChord(weights: ArrayLike<number>, bass: number | null, flats
   if (total <= 0) return '-';
   // Passing tones should not rename the harmony: keep what sounds for a meaningful share of the bar.
   const present: number[] = [];
-  for (let pc = 0; pc < 12; pc++) if (weights[pc] / total >= 0.08) present.push(pc);
+  for (let pc = 0; pc < 12; pc++) if (weights[pc] / total >= CHORD_TONE_SHARE) present.push(pc);
   if (present.length === 1) return names[present[0]];
   const bassClass = bass === null ? null : ((Math.round(bass) % 12) + 12) % 12;
   let best: { score: number; name: string } | null = null;

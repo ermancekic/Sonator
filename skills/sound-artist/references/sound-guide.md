@@ -1,8 +1,8 @@
 # Sound Guide
 
-Version 2026-11-13.1 · `sonator://sound-guide`
+Version 2026-11-13.2 · `sonator://sound-guide`
 
-Working rules for sound effects made with Sonator, plus the review checklist that `record_review` expects. Sonator is a deterministic synthesizer: you set notes and parameters, it renders them. You decide what sounds right.
+Working rules for sound effects and music made with Sonator, plus the review checklists that `record_review` expects. Sonator is a deterministic synthesizer: you set notes and parameters, it renders them. You decide what sounds right.
 
 ## You cannot hear
 
@@ -63,7 +63,7 @@ Reading the analysis:
 
 Repeated effects need variation or they sound mechanical. Use `create_variant`, then `sfx_mutate` with a small `amount` (0.05–0.15) and a new `seed`, or change one thing by hand: pitch by a semitone or two, decay by 10–20 %. Keep length and level close to the original.
 
-## Review checklist
+## Review checklist for sound effects
 
 `record_review` takes observations for the inspected revision. Cover every point with the numbers you saw:
 
@@ -75,6 +75,52 @@ Repeated effects need variation or they sound mechanical. Use `create_variant`, 
 6. **Edit fidelity** – for an edit, the `compareTo` delta shows the requested change and nothing else.
 
 List what is still wrong as `issues`. An empty list means you found nothing left to fix, not that the sound was heard.
+
+## Music: plan before you write
+
+Decide these before the first note, and say them in the run prompt or your first message:
+
+- **Key and tempo.** Calm scenes sit around 70–90 bpm, exploring 100–120, action 130–160, a boss fight up to 180. Minor keys read as tense or sad, major as bright, dorian and mixolydian as adventurous.
+- **Form.** Game music loops. Eight or sixteen bars in four-bar phrases (A A B A, or A B A C) are enough for a theme; reuse patterns so the listener recognises it.
+- **Roles.** One track per job: a lead for the melody, something for harmony (a pad, or an arpeggio), a bass, drums. Four tracks carry most game music; a chiptune profile allows no more.
+- **Chords.** Write one chord per bar or half bar first. Reliable progressions: in minor i–VI–III–VII (Am F C G) or i–iv–VII–III; in major I–V–vi–IV (C G Am F) or I–vi–IV–V. Everything else follows from them.
+
+## Music: writing the parts
+
+- **Bass** plays the root of the chord on the first beat, mostly below C3. Simple rhythms that lock with the kick work best; add the fifth or an octave jump for movement.
+- **Harmony** holds chord tones in the middle register (C3–C5). Long notes for pads; for chiptune, fast arpeggios of the chord instead (sixteenths, or the `chip-arp` instrument).
+- **Melody** sits above the harmony (about C4–C6). Move mostly by step with a few leaps, land on chord tones on strong beats, and give each phrase one high point. Repeat a short motif with small changes rather than inventing new material every bar. Leave rests: a melody needs to breathe.
+- **Drums**: kick on beats 1 and 3 (or on every beat for drive), snare or clap on 2 and 4, hats in eighths or sixteenths with accents (`X`) and ghosts (`o`). Change something every fourth bar (an open hat, a fill, a dropped kick) so the loop does not feel mechanical.
+- **Registers.** Keep the tracks apart: two parts in the same octave with the same rhythm blur into one. Bass and kick own the range below 250 Hz; nothing else should be loud there.
+- **Arc.** Start thinner than you end. Bring the drums in after an intro, drop an instrument for a bar before a new section, thicken the last phrase.
+- **Loop.** The last bar must lead back into the first: end on the dominant (V) or with a short run or fill, not on a long final chord. Set `loop` in `song_settings` and export with `loop: "wrap"`.
+- **Swing** (0.2–0.5) loosens straight sixteenths for lo-fi, funk and shuffle feels. It delays every second sixteenth at playback; the notation stays on the grid.
+
+Patterns are reusable: a pattern placed four times is written once. Editing it changes every place it is used, which is what you want for a theme and not what you want for a variation. For a variation, copy it with `add_pattern` `copyFrom` and place the copy.
+
+## Music: reading the analysis
+
+`inspect_asset` returns `music` for a song. Check it against your plan:
+
+- `chords` – one entry per bar, named from the notes that actually sound (two names when the harmony changes mid-bar). It must match the progression you intended. `?` means the notes form no known chord; a single note name means only one pitch class sounds.
+- `inKeyPct` and `outOfKey` – notes outside the key. A few are fine when meant (a raised leading tone in minor, a passing chromatic note); many mean wrong notes or a wrong key setting.
+- `clashes` – sustained notes a semitone apart in different tracks. Fix them unless the dissonance is the point.
+- `tracks` – per track: note count, `range`, `density` (notes per active bar), `maxPolyphony`, `rmsDb`, `centroidHz`, `bandsDb`, `activeBars`. Lead, bass and drums should be within about 4 dB RMS of each other, pads 6–10 dB below. Two tracks that are both loud in the same band mask each other.
+- `energyDb` – the level of every bar: it should follow the arc you planned. `SILENT_BARS` means the song is longer than its content.
+- `loopSeam` – the level jump from the last looped bar back to the first.
+- `level.lufs` against the project's `loudness.musicLufs`; correct with `set_master` `gain`. Keep `limiterReductionDb` under 3 dB by lowering track volumes, not by leaning on the limiter.
+
+The image is a piano roll of up to 16 bars: one colour per track, bar numbers and chord names on top, drum lanes below, the level per bar at the bottom. Rows of notes outside the key are darker. Use it to check contour, register separation and rhythm at a glance; use `read_notes` for exact pitches.
+
+## Review checklist for music
+
+1. **Harmony** – `chords` equal the intended progression; notes are in key or deliberately not; no unintended clashes.
+2. **Melody** – contour, range and repetition from the image and `read_notes`; phrases end on chord tones; there are rests.
+3. **Rhythm** – drum pattern, density per track and variation every few bars.
+4. **Structure and loop** – sections and `energyDb` follow the plan; no silent bars; the loop seam is clean and the last bar leads back.
+5. **Mix and level** – track balance from `tracks`, bands not crowded, LUFS near the project target, limiter reduction small.
+6. **Fit** – matches the project's direction, track limit and allowed waveforms.
+7. **Edit fidelity** – for an edit, `changedBars` and `delta` show the requested change and nothing else.
 
 ## Sources
 

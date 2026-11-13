@@ -2,7 +2,7 @@
 // says (energy per bar, level and spectrum per track, the loop seam). Text an agent can reason about without hearing.
 import { gainToDb, round } from './dsp/math.js';
 import { barRanges, flattenTrack, ticksPerBar, type TimelineNote } from './music.js';
-import { nameChord, noteName, scalePitchClasses, usesFlats } from './theory.js';
+import { CHORD_TONE_SHARE, nameChord, noteName, scalePitchClasses, usesFlats } from './theory.js';
 import { PPQ, type AnalysisReport, type Issue, type MusicDocument, type TrackStats } from './types.js';
 
 export interface StemLevel { id: string; peakDb: number; rmsDb: number; centroidHz: number; bandsDb: number[] }
@@ -38,7 +38,7 @@ export function chordsPerBar(doc: MusicDocument): string[] {
     }
     let total = 0, classes = 0;
     for (const weight of weights) total += weight;
-    for (const weight of weights) if (total > 0 && weight / total >= 0.08) classes++;
+    for (const weight of weights) if (total > 0 && weight / total >= CHORD_TONE_SHARE) classes++;
     return { name: nameChord(weights, bass, flats), classes };
   };
   const halves = doc.timeSignature[0] % 2 === 0;

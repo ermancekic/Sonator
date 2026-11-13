@@ -58,6 +58,11 @@ describe('plots', () => {
     expect(pixel(canvas, 1, 1)).toEqual([...COLORS.background]);
     expect(textWidth('A1')).toBe(11);
     expect(textWidth('ABC', 2)).toBe(34);
+    // Chord names keep their case: a minor chord is not a major one.
+    const chord = createCanvas(20, 10);
+    drawText(chord, 0, 0, 'Am', COLORS.text);
+    expect(pixel(chord, 6, 0)).toEqual([...COLORS.background]);       // a small m leaves its two top rows empty
+    expect(pixel(chord, 6, 2)).toEqual([...COLORS.text]);
     // Unknown characters leave a gap instead of failing.
     expect(() => drawText(canvas, 1, 1, 'ä€', COLORS.text)).not.toThrow();
   });

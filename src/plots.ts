@@ -44,7 +44,9 @@ export function drawLine(canvas: Canvas, x0: number, y0: number, x1: number, y1:
   }
 }
 
-// 5x7 pixel font. Lowercase letters render as capitals, except b (the flat sign in note names).
+// 5x7 pixel font: capitals, digits, punctuation and the few lowercase letters chord names need (Bb, Am, Cmaj7, Gsus4,
+// Bdim, Caug, Fadd9). Other lowercase letters fall back to capitals; callers upper-case free text themselves so it
+// does not mix cases.
 const GLYPHS: Record<string, string> = {
   '0': '01110 10001 10011 10101 11001 10001 01110', '1': '00100 01100 00100 00100 00100 00100 01110',
   '2': '01110 10001 00001 00010 00100 01000 11111', '3': '11111 00010 00100 00010 00001 10001 01110',
@@ -64,7 +66,11 @@ const GLYPHS: Record<string, string> = {
   U: '10001 10001 10001 10001 10001 10001 01110', V: '10001 10001 10001 10001 10001 01010 00100',
   W: '10001 10001 10001 10101 10101 10101 01010', X: '10001 10001 01010 00100 01010 10001 10001',
   Y: '10001 10001 10001 01010 00100 00100 00100', Z: '11111 00001 00010 00100 01000 10000 11111',
-  b: '10000 10000 10110 11001 10001 10001 11110',
+  b: '10000 10000 10110 11001 10001 10001 11110', a: '00000 00000 01110 00001 01111 10001 01111',
+  d: '00001 00001 01101 10011 10001 10001 01111', g: '00000 01111 10001 10001 01111 00001 01110',
+  i: '00100 00000 01100 00100 00100 00100 01110', j: '00010 00000 00110 00010 00010 10010 01100',
+  m: '00000 00000 11010 10101 10101 10001 10001', s: '00000 00000 01110 10000 01110 00001 11110',
+  u: '00000 00000 10001 10001 10001 10011 01101',
   '.': '00000 00000 00000 00000 00000 01100 01100', ',': '00000 00000 00000 00000 01100 00100 01000',
   ':': '00000 01100 01100 00000 01100 01100 00000', '-': '00000 00000 00000 11111 00000 00000 00000',
   '+': '00000 00100 00100 11111 00100 00100 00000', '/': '00000 00001 00010 00100 01000 10000 00000',
@@ -148,7 +154,7 @@ export function plotSound(input: SoundPlot): Canvas {
   const canvas = createCanvas(width, height);
   const { left, right, sampleRate } = input;
   const frames = left.length, duration = frames / sampleRate;
-  drawText(canvas, 12, 10, input.title.slice(0, 160), COLORS.text);
+  drawText(canvas, 12, 10, input.title.slice(0, 160).toUpperCase(), COLORS.text);
 
   // Waveform
   fillRect(canvas, plotX, waveY, plotW, waveH, COLORS.panel);
@@ -279,7 +285,7 @@ export function plotScore(input: ScorePlot): Canvas {
   const legendY = energyY + energyH + 22;
   const height = legendY + 22;
   const canvas = createCanvas(width, height);
-  drawText(canvas, 12, 10, input.title.slice(0, 160), COLORS.text);
+  drawText(canvas, 12, 10, input.title.slice(0, 160).toUpperCase(), COLORS.text);
 
   const xOf = (tick: number) => plotX + (tick - fromTick) / (toTick - fromTick) * plotW;
   const yOf = (pitch: number) => rollY + (high - pitch) * rowH;
@@ -330,7 +336,8 @@ export function plotScore(input: ScorePlot): Canvas {
     fillRect(canvas, plotX, drumY, plotW, drumH, COLORS.panel);
     lanes.forEach((lane, row) => {
       const y = drumY + row * laneH;
-      drawText(canvas, plotX - 8 - textWidth(lane.label.slice(0, 7)), y + 1, lane.label.slice(0, 7), COLORS.muted);
+      const label = lane.label.slice(0, 7).toUpperCase();
+      drawText(canvas, plotX - 8 - textWidth(label), y + 1, label, COLORS.muted);
       for (const hit of lane.hits) {
         if (hit.start < fromTick || hit.start >= toTick) continue;
         fillRect(canvas, xOf(hit.start), y + 1, 4, laneH - 2, hit.velocity >= 115 ? COLORS.text : COLORS.amber, hit.velocity <= 70 ? 0.5 : 1);
@@ -355,7 +362,7 @@ export function plotScore(input: ScorePlot): Canvas {
 
   let cursor = plotX;
   input.tracks.forEach((track, index) => {
-    const label = track.id.slice(0, 18);
+    const label = track.id.slice(0, 18).toUpperCase();
     if (cursor + textWidth(label) + 26 > width - 16) return;
     fillRect(canvas, cursor, legendY, 10, 7, TRACK_COLORS[index % TRACK_COLORS.length]);
     drawText(canvas, cursor + 14, legendY, label, COLORS.text);
