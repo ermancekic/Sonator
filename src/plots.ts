@@ -147,9 +147,12 @@ export interface SoundPlot {
 const F_MIN = 40;
 const DB_FLOOR = -84;
 
+/** Where the time axis of plotSound lies, so a viewer can lay a playhead over the picture. */
+export const SOUND_PLOT = { width: 1000, height: 600, plotX: 56, plotW: 928 };
+
 /** Waveform over a log-frequency spectrogram on a shared time axis, with labelled axes. */
 export function plotSound(input: SoundPlot): Canvas {
-  const width = 1000, height = 600, plotX = 56, plotW = width - plotX - 16;
+  const { width, height, plotX, plotW } = SOUND_PLOT;
   const waveY = 34, waveH = 190, specY = 262, specH = 290;
   const canvas = createCanvas(width, height);
   const { left, right, sampleRate } = input;

@@ -1,0 +1,461 @@
+/* Music editor: arrangement, note editors, transport and mixer. Colours come from styles.css. */
+
+.music-workspace {
+  flex-direction: column;
+  min-height: 160px;
+  background: var(--bg-deep);
+}
+
+/* --- arrangement ------------------------------------------------------------------------------------------------- */
+
+.arrangement {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+}
+
+.arr-grid {
+  position: relative;
+  display: grid;
+  grid-auto-rows: 44px;
+  grid-template-rows: 30px;
+  min-width: 100%;
+  width: max-content;
+}
+
+.arr-corner,
+.arr-head,
+.arr-add {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+
+.arr-corner {
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--label);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.arr-ruler {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  height: 30px;
+  background: var(--topbar);
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+  user-select: none;
+}
+
+.arr-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding: 9px 0 0 5px;
+  border-left: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.arr-loop {
+  position: absolute;
+  top: 0;
+  height: 4px;
+  background: var(--amber);
+  border-radius: 0 0 2px 2px;
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.arr-loop::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 0;
+  right: 0;
+  height: 26px;
+  background: rgb(232 178 112 / 8%);
+}
+
+.arr-cursor {
+  position: absolute;
+  bottom: 0;
+  width: 0;
+  height: 0;
+  margin-left: -5px;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 7px solid var(--amber);
+  pointer-events: none;
+}
+
+.arr-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--line-3);
+  color: var(--text-body);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.arr-head svg {
+  flex: none;
+  color: var(--icon);
+}
+
+.arr-head.selected {
+  background: var(--raised);
+  box-shadow: inset 3px 0 0 var(--green);
+}
+
+.arr-head.muted .arr-name {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+
+.arr-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+button.mini {
+  flex: none;
+  width: 22px;
+  height: 20px;
+  border: 1px solid var(--line-button);
+  border-radius: 4px;
+  background: var(--field);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.mini:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--line-field);
+}
+
+button.mini.on {
+  background: #4a3a26;
+  border-color: var(--amber-dim);
+  color: var(--amber);
+}
+
+button.mini.solo.on {
+  background: #2f3d2c;
+  border-color: var(--green-dim);
+  color: var(--green);
+}
+
+button.mini:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.arr-lane {
+  position: relative;
+  border-bottom: 1px solid var(--line-3);
+  background-image: linear-gradient(to right, var(--line-3) 1px, transparent 1px);
+  background-color: var(--editor-bg);
+}
+
+.arr-lane.selected {
+  background-color: #151c1f;
+}
+
+.arr-clip {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  display: flex;
+  flex-direction: column;
+  padding: 2px 5px;
+  border: 1px solid #56704a;
+  border-radius: 5px;
+  background: #253122;
+  color: #d3eab8;
+  font-size: 10.5px;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.arr-clip.drums {
+  border-color: var(--amber-dim);
+  background: #33291c;
+  color: #f2d3ac;
+}
+
+.arr-clip.selected {
+  border-color: var(--text);
+  box-shadow: 0 0 0 1px var(--text);
+}
+
+.arr-clip.invalid {
+  border-color: #efb4a8;
+  background: #3a2422;
+  opacity: 0.85;
+}
+
+.clip-label {
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.clip-preview {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  fill: currentColor;
+  opacity: 0.7;
+}
+
+.arr-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line-3);
+}
+
+.arr-hint {
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
+.arr-playhead {
+  display: none;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  width: 1px;
+  background: var(--amber);
+  box-shadow: 0 0 6px rgb(232 178 112 / 55%);
+  pointer-events: none;
+}
+
+/* --- note editors ------------------------------------------------------------------------------------------------- */
+
+.editor-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.editor-panel > .note-editor {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.note-editor-empty {
+  margin: auto;
+}
+
+.canvas-view {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.canvas-view > canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.canvas-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  outline: none;
+  touch-action: none;
+}
+
+.canvas-scroll:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--green-dim);
+}
+
+.canvas-playhead {
+  display: none;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  background: var(--amber);
+  box-shadow: 0 0 6px rgb(232 178 112 / 55%);
+  pointer-events: none;
+}
+
+.pattern-chips {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.pattern-chips > button[role="tab"] {
+  min-width: 28px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--line-button);
+  border-radius: 5px;
+  background: var(--field);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pattern-chips > button[role="tab"]:hover {
+  color: var(--text);
+}
+
+.pattern-chips > button.selected {
+  background: #2f3d2c;
+  border-color: #56704a;
+  color: #d3eab8;
+}
+
+.panel-field {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--label);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.panel-field input[type="number"] {
+  width: 52px;
+  height: 25px;
+  padding: 0 4px;
+  font-size: 11px;
+}
+
+.panel-bar .segmented > button {
+  min-height: 22px;
+  padding: 2px 8px;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* --- transport ---------------------------------------------------------------------------------------------------- */
+
+.transport-bpm {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--label);
+  font-size: 10.5px;
+}
+
+.transport-bpm input {
+  width: 58px;
+  height: 26px;
+  padding: 0 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.transport-meter {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- inspector ---------------------------------------------------------------------------------------------------- */
+
+.drum-lane > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.drum-lane > summary .icon-button {
+  width: 24px;
+  height: 22px;
+}
+
+.loop-row .loop-value {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--value);
+}
+
+.loop-row .loop-value.muted {
+  color: var(--muted);
+}
+
+.mixer-track {
+  padding: 6px 0 8px;
+  border-bottom: 1px solid var(--line-3);
+}
+
+.mixer-track:last-of-type {
+  border-bottom: 0;
+}
+
+.mixer-track.muted .param-row {
+  opacity: 0.55;
+}
+
+.mixer-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+  color: var(--text-body);
+  font-size: 12px;
+}
+
+.mixer-head > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mixer-head svg {
+  color: var(--icon);
+}
+
+.output-meter {
+  grid-column: 2 / -1;
+  height: 8px;
+}

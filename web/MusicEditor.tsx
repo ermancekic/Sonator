@@ -1,26 +1,327 @@
-import { useState } from 'react';
-import type { MusicDocument } from '../src/types';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { previewOperations } from '../src/engine';
+import { scalePitchClasses } from '../src/theory';
+import type { Clip, DrumLane, MusicDocument, Note, Operation } from '../src/types';
+import { Arrangement, HEAD_WIDTH, ZoomButtons } from './Arrangement';
+import { clipAt, duplicateClip, fits, lastUsedBar, moveClip, nextPatternId, nextTrackId, placeClip, removeClip } from './arrangement-helpers';
+import { DrumGrid } from './DrumGrid';
 import type { EditorProps } from './editor-types';
 import { useT } from './i18n';
 import { Icon, IconButton } from './icons';
 import { Inspector } from './Inspector';
+import { Mixer, SongSettings, TrackProperties } from './MusicInspector';
+import { PianoRoll } from './PianoRoll';
+import { DRUM_STEPS, SNAPS, copyNotes, deleteNotes, duplicateNotes, moveNotes, noteKey, pasteNotes, setVelocity, snapDown, type NoteEdit } from './pianoroll-helpers';
+import { auditionDocument, drumAudition, soloFilter, ticksPerBar, ticksPerBeat } from './playback-helpers';
+import { player } from './player';
 import { ResizablePanel } from './ResizablePanel';
-import { formatDb, formatPan } from './view-helpers';
+import { Transport } from './Transport';
+import { useSongPlaying } from './use-playhead';
+import type { Shortcut } from './view-helpers';
+import './music.css';
+
+const PATTERN_LENGTHS = [1, 2, 3, 4, 6, 8, 12, 16];
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 /**
- * Placeholder of the music editor: the layout with every slot of the shell in place and a read-only summary of the
- * song, its tracks and, in the bottom panel, the patterns of the selected track.
+ * The music editor: the arrangement of pattern clips on top, the piano roll or drum grid of the selected pattern
+ * below, track, song and mix settings on the right. Every finished gesture is one revision.
  */
 export function MusicEditor(props: EditorProps<MusicDocument>) {
-  const { document, undo, redo, canUndo, canRedo, settings, slots } = props;
+  const {
+    project, presets, document, editable, apply, undo, redo, canUndo, canRedo, settings, externalChange, setMenus, setShortcuts, holdExternalChanges, slots,
+  } = props;
   const t = useT();
-  // The selection lives here, so the stage, the bottom panel and the inspector show the same track.
+  const sampleRate = project.profile.sampleRate;
+  const playing = useSongPlaying();
+  const audioLocked = useSyncExternalStore(player.subscribe, () => player.locked);
+
+  // A preview belongs to the document it was made on; once a new head arrives it no longer applies.
+  const [preview, setPreview] = useState<{ base: MusicDocument; operations: Operation[] } | null>(null);
+  const shown = useMemo(() => {
+    if (!preview || preview.base !== document) return document;
+    try { return previewOperations(document, preview.operations, { profile: project.profile }) as MusicDocument; }
+    catch { return document; }
+  }, [document, preview, project.profile]);
+
   const [trackId, setTrackId] = useState('');
-  const track = document.tracks.find(item => item.id === trackId) ?? document.tracks[0];
+  const [patternChoice, setPatternChoice] = useState<Record<string, string>>({});
+  const [clipBar, setClipBar] = useState<number | null>(null);
+  const [selection, setSelection] = useState<Set<string>>(() => new Set());
+  const [solo, setSolo] = useState<Set<string>>(() => new Set());
+  const [cursor, setCursor] = useState(0);
+  const [loopPlayback, setLoopPlayback] = useState(true);
+  const [zoom, setZoom] = useState(64);
+  const [rollZoom, setRollZoom] = useState(0.75);
+  const [snap, setSnap] = useState<number>(SNAPS[2].ticks);
+  const [drumStep, setDrumStep] = useState<number>(DRUM_STEPS[1].ticks);
+  const [tool, setTool] = useState<'draw' | 'select'>('draw');
+  const [hover, setHover] = useState('');
+  const [velocityDraft, setVelocityDraft] = useState<string | null>(null);
+  const focus = useRef<'arrangement' | 'notes'>('arrangement');
+  const clipboard = useRef<Note[]>([]);
+  const pointerTick = useRef(0);
+  const lastLength = useRef(48);
+  const workspace = useRef<HTMLDivElement>(null);
+
+  const barTicks = ticksPerBar(shown.timeSignature), beatTicks = ticksPerBeat(shown.timeSignature);
+  const track = shown.tracks.find(entry => entry.id === trackId) ?? shown.tracks[0];
+  const pattern = track ? track.patterns.find(entry => entry.id === patternChoice[track.id]) ?? track.patterns[0] : undefined;
+  const patternTicks = pattern ? pattern.bars * barTicks : 0;
+  const scale = useMemo(() => scalePitchClasses(shown.key.tonic, shown.key.scale), [shown.key.tonic, shown.key.scale]);
+  const only = useMemo(() => soloFilter(shown, solo), [shown, solo]);
+  const canEditTrack = editable && !!track && !track.locked;
+  const selectedNotes = pattern?.notes.filter(note => selection.has(noteKey(note))) ?? [];
+  const noteCount = shown.tracks.reduce((sum, entry) => sum + entry.patterns.reduce((count, item) => count + item.notes.length, 0), 0);
+
+  // A note selection belongs to one pattern.
+  useEffect(() => { setSelection(new Set()); setVelocityDraft(null); }, [track?.id, pattern?.id]);
+  useEffect(() => { player.setVolume(settings.volume); }, [settings.volume]);
+  useEffect(() => () => player.stop(), []);
+
+  const commit = async (operations: Operation[], label: string) => {
+    holdExternalChanges(false);
+    // Keep showing the change while it is saved; otherwise the old state flashes up for a moment.
+    setPreview({ base: document, operations });
+    const saved = await apply(operations, label);
+    setPreview(null);
+    return saved;
+  };
+  const previewWith = (operations: Operation[] | null) => {
+    holdExternalChanges(operations !== null);
+    setPreview(operations ? { base: document, operations } : null);
+  };
+
+  // --- playback ------------------------------------------------------------------------------------------------------
+  const startSong = async (tick: number) => {
+    // unlock runs first and synchronously creates the audio context inside the click or key handler.
+    if (!(await player.unlock(sampleRate))) return;
+    await player.playSong(shown, sampleRate, { tick, loop: loopPlayback, only });
+  };
+  const play = () => void startSong(cursor);
+  const stop = () => player.stop();
+  const toggle = () => { if (player.playing === 'song') stop(); else play(); };
+  const moveCursor = (tick: number) => { setCursor(tick); if (player.playing === 'song') void startSong(tick); };
+
+  // What sounds follows every change: edits, undo, an agent's edit, solo. While a slider moves, at most every 150 ms.
+  const lastUpdate = useRef(0);
+  const pendingUpdate = useRef(0);
+  useEffect(() => {
+    if (player.playing !== 'song') return;
+    const send = () => { lastUpdate.current = performance.now(); pendingUpdate.current = 0; void player.updateSong(shown, sampleRate, { only, loop: loopPlayback }); };
+    clearTimeout(pendingUpdate.current);
+    const wait = preview ? 150 - (performance.now() - lastUpdate.current) : 0;
+    if (wait <= 0) send(); else pendingUpdate.current = setTimeout(send, wait) as unknown as number;
+  }, [shown, only, loopPlayback]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const seenExternal = useRef(externalChange);
+  useEffect(() => {
+    if (externalChange === seenExternal.current) return;
+    seenExternal.current = externalChange;
+    if (settings.autoPlayAgentChanges && !player.locked && player.playing !== 'song') void player.playSong(shown, sampleRate, { tick: cursor, loop: loopPlayback, only });
+  }, [externalChange]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const auditionPitch = (pitch: number, velocity: number) => {
+    if (track?.kind !== 'synth' || player.playing === 'song') return;
+    const sound = auditionDocument(track.patch, pitch, { gain: track.volume, velocity, length: 0.35 });
+    void player.unlock(sampleRate).then(ok => { if (ok) void player.playSound(sound, sampleRate); });
+  };
+  const auditionLane = (lane: DrumLane, velocity = 100) => {
+    if (track?.kind !== 'drums' || player.playing === 'song') return;
+    const sound = drumAudition(lane, track.volume, velocity);
+    void player.unlock(sampleRate).then(ok => { if (ok) void player.playSound(sound, sampleRate); });
+  };
+  /** The tick inside the open pattern that sounds at a song tick, or -1. */
+  const patternTick = (songTick: number) => {
+    if (!track || !pattern) return -1;
+    const clip = clipAt(track, Math.floor(songTick / barTicks) + 1);
+    return clip?.patternId === pattern.id ? songTick - (clip.bar - 1) * barTicks : -1;
+  };
+
+  // --- arrangement -------------------------------------------------------------------------------------------------
+  const selectTrack = (id: string, clip?: Clip) => {
+    setTrackId(id);
+    if (clip) { setPatternChoice(choice => ({ ...choice, [id]: clip.patternId })); setClipBar(clip.bar); }
+    else setClipBar(null);
+  };
+  const choosePattern = (id: string) => { if (track) setPatternChoice(choice => ({ ...choice, [track.id]: id })); };
+  const placePattern = async (id: string, bar: number) => {
+    const target = shown.tracks.find(entry => entry.id === id);
+    if (!target) return;
+    if (!target.patterns.length) {
+      // A track without patterns gets its first one where the user asked for it.
+      if (!fits(target, 1, bar, shown.bars)) return;
+      const operations: Operation[] = [{ op: 'add_pattern', trackId: id, id: 'A', bars: 1 }, { op: 'arrange', trackId: id, clips: [...target.clips, { bar, patternId: 'A' }] }];
+      if (await commit(operations, t('Pattern platziert'))) selectTrack(id, { bar, patternId: 'A' });
+      return;
+    }
+    const patternId = target.patterns.find(entry => entry.id === patternChoice[id])?.id ?? target.patterns[0].id;
+    const clips = placeClip(target, patternId, bar, shown.bars);
+    if (clips && await commit([{ op: 'arrange', trackId: id, clips }], t('Pattern platziert'))) selectTrack(id, { bar, patternId });
+  };
+  const moveClipTo = async (id: string, from: number, to: number) => {
+    const target = shown.tracks.find(entry => entry.id === id);
+    const clips = target ? moveClip(target, from, to, shown.bars) : null;
+    if (clips && await commit([{ op: 'arrange', trackId: id, clips }], t('Clip verschoben'))) { setTrackId(id); setClipBar(to); }
+  };
+  const deleteClip = () => {
+    if (!track || clipBar === null || !canEditTrack) return;
+    void commit([{ op: 'arrange', trackId: track.id, clips: removeClip(track, clipBar) }], t('Clip entfernt'));
+    setClipBar(null);
+  };
+  const duplicateSelectedClip = async () => {
+    if (!track || clipBar === null || !canEditTrack) return;
+    const result = duplicateClip(track, clipBar, shown.bars);
+    if (result && await commit([{ op: 'arrange', trackId: track.id, clips: result.clips }], t('Clip dupliziert'))) setClipBar(result.bar);
+  };
+  const setLoop = (loop: { from: number; to: number } | null) => void commit([{ op: 'song_settings', loop }], loop ? t('Loop-Bereich gesetzt') : t('Loop-Bereich entfernt'));
+  const toggleMute = (id: string) => {
+    const target = shown.tracks.find(entry => entry.id === id);
+    if (target) void commit([{ op: 'update_track', trackId: id, muted: !target.muted }], target.muted ? t('Stummschaltung aufgehoben') : t('Spur stummgeschaltet'));
+  };
+  const toggleSolo = (id: string) => setSolo(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+
+  const addTrack = async (kind: 'synth' | 'drums') => {
+    const id = nextTrackId(shown, kind === 'drums' ? 'drums' : 'synth');
+    const count = shown.tracks.filter(entry => entry.kind === kind).length + 1;
+    const operations: Operation[] = [
+      kind === 'drums'
+        ? { op: 'add_track', id, kind, name: t('Schlagzeug {count}', { count }), kit: presets?.kits[0]?.name ?? 'electro' }
+        : { op: 'add_track', id, kind, name: t('Synth {count}', { count }), preset: 'chip-lead' },
+      { op: 'add_pattern', trackId: id, id: 'A', bars: 1 },
+    ];
+    if (await commit(operations, t('Spur hinzugefügt'))) selectTrack(id);
+  };
+  const moveTrack = (direction: -1 | 1) => {
+    if (!track) return;
+    const ids = shown.tracks.map(entry => entry.id);
+    const index = ids.indexOf(track.id), next = index + direction;
+    if (next < 0 || next >= ids.length) return;
+    [ids[index], ids[next]] = [ids[next], ids[index]];
+    void commit([{ op: 'reorder_tracks', trackIds: ids }], t('Spur verschoben'));
+  };
+  const duplicateTrack = async () => {
+    if (!track) return;
+    const id = nextTrackId(shown, track.id);
+    if (await commit([{ op: 'add_track', id, copyFrom: track.id, index: shown.tracks.indexOf(track) + 1 }], t('Spur dupliziert'))) selectTrack(id);
+  };
+  // Deleting is one undo step away, like every other edit, so it asks no question.
+  const removeTrack = () => { if (track && canEditTrack) void commit([{ op: 'remove_track', trackId: track.id }], t('Spur gelöscht')); };
+
+  // --- patterns and notes --------------------------------------------------------------------------------------------
+  const newPattern = async () => {
+    if (!track) return;
+    const id = nextPatternId(track);
+    if (await commit([{ op: 'add_pattern', trackId: track.id, id, bars: pattern?.bars ?? 1 }], t('Pattern angelegt'))) choosePattern(id);
+  };
+  const duplicatePattern = async () => {
+    if (!track || !pattern) return;
+    const id = nextPatternId(track);
+    if (await commit([{ op: 'add_pattern', trackId: track.id, id, copyFrom: pattern.id }], t('Pattern dupliziert'))) choosePattern(id);
+  };
+  const removePattern = () => { if (track && pattern) void commit([{ op: 'remove_pattern', trackId: track.id, patternId: pattern.id }], t('Pattern gelöscht')); };
+  const setPatternBars = (bars: number) => {
+    if (track && pattern && bars !== pattern.bars) void commit([{ op: 'update_pattern', trackId: track.id, patternId: pattern.id, bars }], t('Patternlänge geändert'));
+  };
+  const editNotes = (edit: NoteEdit, label: string) => {
+    if (!track || !pattern) return;
+    setSelection(new Set(edit.selection));
+    void commit([{ op: 'edit_notes', trackId: track.id, patternId: pattern.id, remove: edit.remove, add: edit.add }], label);
+  };
+  const transpose = (semitones: number) => {
+    if (!track || !pattern || track.kind !== 'synth') return;
+    if (selection.size) {
+      const edit = moveNotes(pattern.notes, selection, 0, semitones, patternTicks);
+      if (edit) editNotes(edit, t('Noten transponiert'));
+    } else void commit([{ op: 'transform_notes', trackId: track.id, patternId: pattern.id, transpose: semitones }], t('Pattern transponiert'));
+  };
+  const commitVelocity = () => {
+    const value = Number(velocityDraft);
+    setVelocityDraft(null);
+    if (!pattern || velocityDraft === null || !Number.isFinite(value)) return;
+    const edit = setVelocity(pattern.notes, selection, value);
+    if (edit) editNotes(edit, t('Anschlag geändert'));
+  };
+  const noteCommand = (action: Shortcut): boolean => {
+    if (!pattern || track?.kind !== 'synth') return false;
+    const notes = pattern.notes;
+    const run = (edit: NoteEdit | null, label: string) => { if (edit) editNotes(edit, label); return true; };
+    switch (action) {
+      case 'select-all': setSelection(new Set(notes.map(noteKey))); return true;
+      case 'copy': clipboard.current = copyNotes(notes, selection); return selection.size > 0;
+      case 'cut':
+        if (!canEditTrack || !selection.size) return false;
+        clipboard.current = copyNotes(notes, selection);
+        return run(deleteNotes(notes, selection), t('Noten ausgeschnitten'));
+      case 'paste':
+        if (!canEditTrack || !clipboard.current.length) return false;
+        return run(pasteNotes(clipboard.current, snapDown(pointerTick.current, barTicks), patternTicks), t('Noten eingefügt'));
+      case 'duplicate':
+        if (!canEditTrack || !selection.size) return false;
+        return run(duplicateNotes(notes, selection, patternTicks, beatTicks), t('Noten dupliziert'));
+      case 'delete':
+        if (!canEditTrack || !selection.size) return false;
+        return run(deleteNotes(notes, selection), t('Noten gelöscht'));
+      default: return false;
+    }
+  };
+  const zoomBy = (direction: 1 | -1) => {
+    if (focus.current === 'notes') setRollZoom(value => clamp(value * (direction > 0 ? 1.25 : 0.8), 0.12, 4));
+    else setZoom(value => clamp(value * (direction > 0 ? 1.25 : 0.8), 12, 240));
+  };
+  const zoomFit = () => {
+    if (focus.current === 'notes') { setRollZoom(0.75); return; }
+    const width = workspace.current?.clientWidth ?? 900;
+    setZoom(clamp((width - HEAD_WIDTH - 24) / shown.bars, 12, 240));
+  };
+
+  useEffect(() => {
+    setMenus([
+      {
+        id: 'song', label: t('Song'), items: [
+          { label: playing ? t('Stoppen') : t('Abspielen'), shortcut: t('Leertaste'), action: toggle },
+          { label: t('Wiedergabe wiederholen'), checked: loopPlayback, action: () => setLoopPlayback(value => !value) },
+          { label: t('Zum Anfang'), action: () => moveCursor(0) },
+          'separator',
+          { label: t('Synth-Spur hinzufügen'), disabled: !editable, action: () => void addTrack('synth') },
+          { label: t('Drum-Spur hinzufügen'), disabled: !editable, action: () => void addTrack('drums') },
+          'separator',
+          { label: t('Song um 4 Takte verlängern'), disabled: !editable || shown.bars > 252, action: () => void commit([{ op: 'song_settings', bars: shown.bars + 4 }], t('Songlänge geändert')) },
+          { label: t('Song um 4 Takte kürzen'), disabled: !editable || shown.bars - 4 < Math.max(1, lastUsedBar(shown)), action: () => void commit([{ op: 'song_settings', bars: shown.bars - 4 }], t('Songlänge geändert')) },
+        ],
+      },
+      {
+        id: 'track', label: t('Spur'), items: [
+          { label: t('Nach oben'), disabled: !editable || !track || shown.tracks[0]?.id === track.id, action: () => moveTrack(-1) },
+          { label: t('Nach unten'), disabled: !editable || !track || shown.tracks.at(-1)?.id === track.id, action: () => moveTrack(1) },
+          { label: t('Spur duplizieren'), disabled: !editable || !track, action: () => void duplicateTrack() },
+          { label: t('Spur löschen'), disabled: !canEditTrack, action: removeTrack },
+          'separator',
+          { label: t('Neues Pattern'), disabled: !canEditTrack, action: () => void newPattern() },
+          { label: t('Pattern duplizieren'), disabled: !canEditTrack || !pattern, action: () => void duplicatePattern() },
+          { label: t('Pattern löschen'), disabled: !canEditTrack || !pattern, action: removePattern },
+          'separator',
+          { label: t('Eine Oktave höher'), disabled: !canEditTrack || track?.kind !== 'synth' || !pattern, action: () => transpose(12) },
+          { label: t('Eine Oktave tiefer'), disabled: !canEditTrack || track?.kind !== 'synth' || !pattern, action: () => transpose(-12) },
+        ],
+      },
+    ]);
+    setShortcuts(action => {
+      if (action === 'play-toggle') { toggle(); return true; }
+      if (action === 'zoom-in' || action === 'zoom-out') { zoomBy(action === 'zoom-in' ? 1 : -1); return true; }
+      if (action === 'zoom-fit') { zoomFit(); return true; }
+      if (focus.current === 'notes') return noteCommand(action);
+      if (action === 'delete' && clipBar !== null && canEditTrack) { deleteClip(); return true; }
+      if (action === 'duplicate' && clipBar !== null && canEditTrack) { void duplicateSelectedClip(); return true; }
+      return false;
+    });
+  });
+
+  const patternLengths = pattern && !PATTERN_LENGTHS.includes(pattern.bars) ? [...PATTERN_LENGTHS, pattern.bars].sort((a, b) => a - b) : PATTERN_LENGTHS;
   const bars = (count: number) => t(count === 1 ? '1 Takt' : '{count} Takte', { count });
 
   return <>
-    <section className="editor" aria-label={t('Musik-Editor')}>
+    <section className="editor music-editor" aria-label={t('Musik-Editor')}>
       {slots.heading}
       <div className="editor-toolbar">
         <div className="toolbar-history">
@@ -28,96 +329,111 @@ export function MusicEditor(props: EditorProps<MusicDocument>) {
           <IconButton icon="redo" label={t('Wiederholen (Strg+Umschalt+Z)')} onClick={redo} disabled={!canRedo}/>
         </div>
         <span className="toolbar-divider"/>
-        <span className="toolbar-label">{t('Arrangement')}</span>
+        <Transport
+          playing={playing} loop={loopPlayback} bpm={shown.bpm} timeSignature={shown.timeSignature} cursor={cursor} editable={editable}
+          onPlay={play} onStop={stop} onRewind={() => moveCursor(0)} onLoop={setLoopPlayback}
+          onBpm={bpm => void commit([{ op: 'song_settings', bpm }], t('Tempo geändert'))}
+        />
+        <span className="toolbar-divider"/>
+        <ZoomButtons onZoom={direction => { focus.current = 'arrangement'; zoomBy(direction); }}/>
         <span className="toolbar-spacer"/>
+        {audioLocked && <button className="chip amber" onClick={() => void player.unlock(sampleRate)}><Icon name="speaker-off" size={13}/> {t('Audio aktivieren')}</button>}
       </div>
       {slots.alerts}
-      <div className="editor-workspace">
-        <div className="stage" tabIndex={0} role="region" aria-label={t('Arbeitsfläche')}>
-          <div className="stage-summary">
-            <div className="stage-chips">
-              <span className="chip">{document.bpm} BPM</span>
-              <span className="chip">{document.key.tonic} {document.key.scale}</span>
-              <span className="chip">{document.timeSignature.join('/')}</span>
-              <span className="chip">{bars(document.bars)}</span>
-              {document.loop && <span className="chip">
-                <Icon name="loop" size={11}/><span>{document.loop.from}–{document.loop.to}</span>
-              </span>}
-            </div>
-            <h2>{t('Spuren')}</h2>
-            <div className="row-list">
-              {document.tracks.map(item => <div
-                key={item.id}
-                className={`list-row${item.id === track?.id ? ' selected' : ''}${item.muted ? ' muted-row' : ''}`}
-              >
-                <button
-                  className="row-select"
-                  aria-pressed={item.id === track?.id}
-                  aria-label={t('Spur {name} wählen', { name: item.name })}
-                  onClick={() => setTrackId(item.id)}
-                >
-                  <span className="row-thumb"><Icon name={item.kind === 'drums' ? 'drum' : 'piano'} size={14}/></span><span>{item.name}</span>
-                </button>
-                <span className="row-facts">
-                  {t(item.patterns.length === 1 ? '1 Pattern' : '{count} Patterns', { count: item.patterns.length })}
-                  {' · '}
-                  {t(item.clips.length === 1 ? '1 Clip' : '{count} Clips', { count: item.clips.length })}
-                </span>
-                {item.muted && <Icon name="speaker-off" size={13}/>}
-                {item.locked && <Icon name="lock" size={13}/>}
-              </div>)}
-            </div>
-          </div>
-        </div>
+      <div className="editor-workspace music-workspace" ref={workspace}>
+        <Arrangement
+          doc={shown} editable={editable} zoom={zoom} trackId={track?.id} clipBar={clipBar} solo={solo} cursor={cursor}
+          onSelect={selectTrack} onPlace={(id, bar) => void placePattern(id, bar)} onMove={(id, from, to) => void moveClipTo(id, from, to)}
+          onCursor={moveCursor} onLoop={setLoop} onMute={target => toggleMute(target.id)} onSolo={target => toggleSolo(target.id)}
+          onAddTrack={kind => void addTrack(kind)} onZoom={direction => { focus.current = 'arrangement'; zoomBy(direction); }}
+          hold={holdExternalChanges} onFocus={() => { focus.current = 'arrangement'; }}
+        />
       </div>
-      <div className="status-bar">
-        <span>{slots.statusLeft}</span>
-        <span>
-          {t(document.tracks.length === 1 ? '1 Spur' : '{count} Spuren', { count: document.tracks.length })}
-          <i/>{bars(document.bars)}
-          <i/>{document.bpm} BPM
-        </span>
-      </div>
-      {settings.showEditorPanel && <ResizablePanel
-        id="editor-panel"
-        label={t('Unteres Panel')}
-        className="editor-panel"
-        edge="top"
-        minSize={105}
-        flexiblePanel=".editor-workspace"
-      >
+      {settings.showEditorPanel && <ResizablePanel id="editor-panel" label={t('Noteneditor')} className="editor-panel" edge="top" minSize={150} flexiblePanel=".editor-workspace">
         <div className="panel-bar">
-          <span className="panel-title">
-            <Icon name={track?.kind === 'drums' ? 'drum' : 'piano'} size={14}/> {track?.name} <span className="muted">{t('PATTERNS')}</span>
-          </span>
+          <span className="panel-title"><Icon name={track?.kind === 'drums' ? 'drum' : 'piano'} size={14}/> {track?.name ?? t('Keine Spur')}</span>
+          {track && <div className="pattern-chips" role="tablist" aria-label={t('Patterns')}>
+            {track.patterns.map(entry => <button
+              key={entry.id} role="tab" aria-selected={entry.id === pattern?.id} className={entry.id === pattern?.id ? 'selected' : ''}
+              title={`${entry.name} · ${bars(entry.bars)}`} onClick={() => choosePattern(entry.id)}
+            >{entry.id}</button>)}
+            <IconButton icon="plus" label={t('Neues Pattern')} disabled={!canEditTrack} onClick={() => void newPattern()}/>
+            <IconButton icon="duplicate" label={t('Pattern duplizieren')} disabled={!canEditTrack || !pattern} onClick={() => void duplicatePattern()}/>
+            <IconButton icon="trash" label={t('Pattern löschen')} disabled={!canEditTrack || !pattern} onClick={removePattern}/>
+          </div>}
+          {pattern && <label className="panel-field">{t('Länge')}
+            <select value={pattern.bars} disabled={!canEditTrack} onChange={event => setPatternBars(Number(event.target.value))}>
+              {patternLengths.map(length => <option key={length} value={length}>{bars(length)}</option>)}
+            </select>
+          </label>}
+          <span className="toolbar-spacer"/>
+          {track?.kind === 'synth' && pattern && <>
+            <div className="segmented" role="radiogroup" aria-label={t('Werkzeug')}>
+              <button role="radio" aria-checked={tool === 'draw'} className={tool === 'draw' ? 'selected' : ''} onClick={() => setTool('draw')} title={t('Klicken setzt Noten, Ziehen verlängert sie.')}>
+                <Icon name="pencil" size={13}/> {t('Zeichnen')}
+              </button>
+              <button role="radio" aria-checked={tool === 'select'} className={tool === 'select' ? 'selected' : ''} onClick={() => setTool('select')} title={t('Ziehen wählt Noten aus.')}>
+                <Icon name="select" size={13}/> {t('Auswählen')}
+              </button>
+            </div>
+            <label className="panel-field">{t('Raster')}
+              <select value={snap} onChange={event => setSnap(Number(event.target.value))}>
+                {SNAPS.map(entry => <option key={entry.id} value={entry.ticks}>{entry.id}</option>)}
+              </select>
+            </label>
+            <label className="panel-field" title={t('Anschlagstärke der ausgewählten Noten')}>{t('Anschlag')}
+              <input
+                type="number" min={1} max={127} disabled={!canEditTrack || !selectedNotes.length}
+                value={velocityDraft ?? (selectedNotes.length ? String(selectedNotes[0].velocity) : '')}
+                onChange={event => setVelocityDraft(event.target.value)} onBlur={commitVelocity}
+                onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { setVelocityDraft(null); event.currentTarget.blur(); } }}
+              />
+            </label>
+          </>}
+          {track?.kind === 'drums' && pattern && <label className="panel-field">{t('Schritt')}
+            <select value={drumStep} onChange={event => setDrumStep(Number(event.target.value))}>
+              {DRUM_STEPS.map(entry => <option key={entry.id} value={entry.ticks}>{entry.id}</option>)}
+            </select>
+          </label>}
+          {pattern && <>
+            <IconButton icon="zoom-out" label={t('Verkleinern')} onClick={() => setRollZoom(value => clamp(value * 0.8, 0.12, 4))}/>
+            <IconButton icon="zoom-in" label={t('Vergrößern')} onClick={() => setRollZoom(value => clamp(value * 1.25, 0.12, 4))}/>
+          </>}
         </div>
-        <div className="row-list">
-          {track?.patterns.map(pattern => <div key={pattern.id} className="list-row">
-            <span className="row-select"><span className="row-thumb"><Icon name="note" size={14}/></span><span>{pattern.name}</span></span>
-            <span className="row-facts">
-              {bars(pattern.bars)} · {t(pattern.notes.length === 1 ? '1 Note' : '{count} Noten', { count: pattern.notes.length })}
-            </span>
-          </div>)}
-          {!track?.patterns.length && <p className="empty-small">
-            {track ? t('Diese Spur hat noch keine Patterns.') : t('Dieser Song hat noch keine Spuren.')}
+        <div className="panel-content note-editor">
+          {pattern && track?.kind === 'synth' && <PianoRoll
+            pattern={pattern} barTicks={barTicks} beatTicks={beatTicks} scale={scale} editable={canEditTrack} snap={snap} tool={tool} zoom={rollZoom}
+            selection={selection} onSelection={setSelection} onEdit={editNotes} audition={auditionPitch} patternTick={patternTick}
+            hold={holdExternalChanges} onHover={setHover} onFocus={() => { focus.current = 'notes'; }} onZoom={setRollZoom}
+            pointerTick={pointerTick} lastLength={lastLength}
+          />}
+          {pattern && track?.kind === 'drums' && <DrumGrid
+            pattern={pattern} lanes={track.kit.lanes} barTicks={barTicks} beatTicks={beatTicks} editable={canEditTrack} step={drumStep} zoom={rollZoom}
+            onEdit={editNotes} audition={auditionLane} patternTick={patternTick} hold={holdExternalChanges} onHover={setHover}
+            onFocus={() => { focus.current = 'notes'; }}
+          />}
+          {!pattern && <p className="empty-small note-editor-empty">
+            {track ? t('Diese Spur hat noch keine Patterns. Lege mit + eines an.') : t('Dieser Song hat noch keine Spuren.')}
           </p>}
         </div>
       </ResizablePanel>}
+      <div className="status-bar">
+        <span>{slots.statusLeft}</span>
+        <span>
+          {hover && <>{hover}<i/></>}
+          {t(shown.tracks.length === 1 ? '1 Spur' : '{count} Spuren', { count: shown.tracks.length })}
+          <i/>{bars(shown.bars)}
+          <i/>{t(noteCount === 1 ? '1 Note' : '{count} Noten', { count: noteCount })}
+        </span>
+      </div>
     </section>
     {settings.showInspector && <Inspector slots={slots}>
-      {track
-        ? <dl className="facts">
-          <div><dt>{t('Spur')}</dt><dd>{track.name}</dd></div>
-          <div><dt>{t('Art')}</dt><dd>{track.kind === 'drums' ? t('Schlagzeug') : t('Synthesizer')}</dd></div>
-          <div><dt>{t('Lautstärke')}</dt><dd>{formatDb(track.volume)}</dd></div>
-          <div><dt>{t('Panorama')}</dt><dd>{formatPan(track.pan)}</dd></div>
-          {track.kind === 'synth'
-            ? <div><dt>{t('Stimmen')}</dt><dd>{track.polyphony}</dd></div>
-            : <div><dt>{t('Drum-Sounds')}</dt><dd>{track.kit.lanes.length}</dd></div>}
-          <div><dt>{t('Patterns')}</dt><dd>{track.patterns.length}</dd></div>
-          <div><dt>{t('Clips')}</dt><dd>{track.clips.length}</dd></div>
-        </dl>
-        : <p className="empty-small">{t('Dieser Song hat noch keine Spuren.')}</p>}
+      {track && <TrackProperties
+        track={track} editable={editable} instruments={presets?.instruments} kits={presets?.kits}
+        commit={(operations, label) => void commit(operations, label)} preview={previewWith} auditionLane={lane => auditionLane(lane)}
+      />}
+      <SongSettings doc={shown} editable={editable} commit={(operations, label) => void commit(operations, label)}/>
+      <Mixer doc={shown} editable={editable} solo={solo} commit={(operations, label) => void commit(operations, label)} preview={previewWith} onSolo={target => toggleSolo(target.id)}/>
     </Inspector>}
   </>;
 }
