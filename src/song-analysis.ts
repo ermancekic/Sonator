@@ -2,19 +2,23 @@
 // says (energy per bar, level and spectrum per track, the loop seam). Text an agent can reason about without hearing.
 import { gainToDb, round } from './dsp/math.js';
 import { barRanges, flattenTrack, ticksPerBar, type TimelineNote } from './music.js';
+import { hasPitch } from './patch.js';
 import { CHORD_TONE_SHARE, nameChord, noteName, scalePitchClasses, usesFlats } from './theory.js';
-import { PPQ, type AnalysisReport, type Issue, type MusicDocument, type TrackStats } from './types.js';
+import { PPQ, type AnalysisReport, type Issue, type MusicDocument, type SynthTrack, type Track, type TrackStats } from './types.js';
 
 export interface StemLevel { id: string; peakDb: number; rmsDb: number; centroidHz: number; bandsDb: number[] }
 type MusicReport = NonNullable<AnalysisReport['music']>;
 
 const MAX_LISTED = 24;
 
-/** The chord of every bar, from the notes of all audible synth tracks weighted by how long they sound in the bar. */
+/** Tracks whose notes carry harmony: synths with a tonal oscillator. Drums and noise textures only add colour. */
+const tonal = (track: Track): track is SynthTrack => track.kind === 'synth' && hasPitch(track.patch);
+
+/** The chord of every bar, from the notes of all audible pitched tracks weighted by how long they sound in the bar. */
 export function chordsPerBar(doc: MusicDocument): string[] {
   const barTicks = ticksPerBar(doc);
   const flats = usesFlats(doc.key.tonic, doc.key.scale);
-  const notes = doc.tracks.filter(track => track.kind === 'synth' && !track.muted).flatMap(track => flattenTrack(doc, track));
+  const notes = doc.tracks.filter(track => !track.muted && tonal(track)).flatMap(track => flattenTrack(doc, track));
   // What sounds between two ticks: a weight per pitch class, and per pitch how long it sounds and when it first starts.
   const window = (from: number, to: number) => {
     const weights = new Float64Array(12);
@@ -83,7 +87,7 @@ export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right
   let inKey = 0, pitched = 0;
   const outOfKey: MusicReport['outOfKey'] = [];
   for (const track of audible) {
-    if (track.kind !== 'synth') continue;
+    if (!tonal(track)) continue;
     for (const note of timelines.get(track.id)!) {
       pitched++;
       if (!scale || scale.has(note.pitch % 12)) inKey++;
@@ -94,7 +98,7 @@ export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right
 
   // Sustained semitone clashes between different tracks: the most common unintended dissonance.
   const clashes: MusicReport['clashes'] = [];
-  const synths = audible.filter(track => track.kind === 'synth');
+  const synths = audible.filter(tonal);
   for (let a = 0; a < synths.length && clashes.length < MAX_LISTED; a++) {
     for (let b = a + 1; b < synths.length && clashes.length < MAX_LISTED; b++) {
       const first = timelines.get(synths[a].id)!, second = timelines.get(synths[b].id)!;
@@ -126,6 +130,7 @@ export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right
     return {
       id: track.id, notes: notes.length,
       range: track.kind === 'synth' && notes.length ? [noteName(Math.min(...pitches), flats), noteName(Math.max(...pitches), flats)] : null,
+      ...(track.kind === 'synth' && !tonal(track) ? { unpitched: true } : {}),
       density: bars.length ? round(notes.length / bars.length, 1) : 0,
       maxPolyphony: track.kind === 'synth' ? polyphony(notes) : 0,
       peakDb: level?.peakDb ?? -200, rmsDb: level?.rmsDb ?? -200, centroidHz: level?.centroidHz ?? 0, bandsDb: level?.bandsDb ?? [],

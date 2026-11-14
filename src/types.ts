@@ -298,7 +298,10 @@ export interface McpStatus {
 /** Band order everywhere: sub (<60 Hz), bass (60–250), low-mid (250–500), mid (500–2k), high-mid (2k–6k), high (>6k). */
 export const BAND_NAMES = ['sub', 'bass', 'lowMid', 'mid', 'highMid', 'high'] as const;
 export interface TrackStats {
-  id: string; notes: number; range: [string, string] | null; density: number; maxPolyphony: number;
+  id: string; notes: number; range: [string, string] | null;
+  /** Set on synth tracks that only play noise: they do not count for chords, key fit or clashes. */
+  unpitched?: boolean;
+  density: number; maxPolyphony: number;
   peakDb: number; rmsDb: number; centroidHz: number; bandsDb: number[]; activeBars: string;
 }
 export interface AnalysisReport {

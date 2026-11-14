@@ -59,14 +59,19 @@ export function scalePitchClasses(tonic: string, scale: string): Set<number> | n
 /** A pitch class belongs to the harmony when it carries at least this share of what sounds; less is a passing tone. */
 export const CHORD_TONE_SHARE = 0.1;
 
-// Chord shapes by interval set above the root, most specific first.
-const CHORDS: [string, number[]][] = [
-  ['maj7', [0, 4, 7, 11]], ['7', [0, 4, 7, 10]], ['m7', [0, 3, 7, 10]], ['mMaj7', [0, 3, 7, 11]], ['m7b5', [0, 3, 6, 10]], ['dim7', [0, 3, 6, 9]],
-  ['6', [0, 4, 7, 9]], ['m6', [0, 3, 7, 9]], ['add9', [0, 2, 4, 7]], ['madd9', [0, 2, 3, 7]],
-  ['', [0, 4, 7]], ['m', [0, 3, 7]], ['dim', [0, 3, 6]], ['aug', [0, 4, 8]], ['sus4', [0, 5, 7]], ['sus2', [0, 2, 7]],
-  ['5', [0, 7]],
+// Chord shapes by interval set above the root, most specific first: suffix, the intervals that must sound and those
+// that may. Seventh chords often leave out the fifth, which adds no colour, so it is optional there; such a shell
+// voicing stands on its root, so without the fifth the root must be the bass.
+const CHORDS: [string, number[], number[]][] = [
+  ['13', [0, 4, 10, 9], [7, 2]],
+  ['maj9', [0, 4, 11, 2], [7]], ['9', [0, 4, 10, 2], [7]], ['m9', [0, 3, 10, 2], [7]], ['7b9', [0, 4, 10, 1], [7]], ['9sus4', [0, 5, 10, 2], [7]],
+  ['maj7', [0, 4, 11], [7]], ['7', [0, 4, 10], [7]], ['m7', [0, 3, 10], [7]], ['mMaj7', [0, 3, 11], [7]], ['7sus4', [0, 5, 10], [7]],
+  ['m7b5', [0, 3, 6, 10], []], ['dim7', [0, 3, 6, 9], []],
+  ['6', [0, 4, 7, 9], []], ['m6', [0, 3, 7, 9], []], ['add9', [0, 2, 4, 7], []], ['madd9', [0, 2, 3, 7], []],
+  ['', [0, 4, 7], []], ['m', [0, 3, 7], []], ['dim', [0, 3, 6], []], ['aug', [0, 4, 8], []], ['sus4', [0, 5, 7], []], ['sus2', [0, 2, 7], []],
+  ['5', [0, 7], []],
   // Two notes a third apart imply the triad.
-  ['m', [0, 3]], ['', [0, 4]],
+  ['m', [0, 3], []], ['', [0, 4], []],
 ];
 
 /**
@@ -87,8 +92,11 @@ export function nameChord(weights: ArrayLike<number>, bass: number | null, flats
   let best: { score: number; name: string } | null = null;
   for (const root of present) {
     const intervals = new Set(present.map(pc => (pc - root + 12) % 12));
-    for (const [suffix, shape] of CHORDS) {
-      if (!shape.every(interval => intervals.has(interval))) continue;
+    for (const [suffix, required, optional] of CHORDS) {
+      if (!required.every(interval => intervals.has(interval))) continue;
+      if (optional.includes(7) && !intervals.has(7) && root !== bassClass) continue;
+      // Ascending order keeps the floating-point sum, and with it every tie between equal readings, as before.
+      const shape = [...required, ...optional.filter(interval => intervals.has(interval))].sort((a, b) => a - b);
       const covered = shape.reduce((sum, interval) => sum + weights[(root + interval) % 12], 0) / total;
       const extra = intervals.size - shape.length;
       // Prefer chords that explain most of what sounds, with few leftover notes, rooted on the bass.

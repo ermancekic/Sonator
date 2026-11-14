@@ -1,5 +1,17 @@
 # Verification
 
+## 2026-11-14: noise tracks, richer chords, inspect note
+
+**Automated:** `npm run typecheck` and `npm run build` pass; `npm test` passes 193 tests in 15 files.
+
+**On real songs:** the six songs of a model comparison (two briefs, three agents each) were analysed again from a copy of the database:
+
+- the rain textures of two lo-fi songs are now `unpitched` and no longer feed the chord names; the piano roll of one of them spans A1–C6 instead of reaching up to C8, with the rain drawn as a lane;
+- the chords of that song's A section now equal its plan bar by bar: `Fmaj9 | Am7 D9 | Gm7 | C9 | Bbmaj9 | Bbm6 | Am7 D9 | Gm7 C7b9` (before: `Fmaj7 | Am7 D | Gm7 | C | Bbadd9 Bbmaj7 | Bbm6 | Am7 D | Gm7 Bbdim`); its `C9sus4 C7b9` turnaround was read as `Bbadd9/C Bbdim`;
+- in the three chiptune songs three bars changed, all towards the planned chord or a reading that covers every note.
+
+**Not verified:** a run through the live MCP endpoint (the service was not running), and how anything sounds.
+
 ## 2026-11-13: first version
 
 **Automated:** `npm run typecheck` and `npm run build` pass; `npm test` passes 190 tests in 15 files.

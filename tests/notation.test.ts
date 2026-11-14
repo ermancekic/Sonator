@@ -39,6 +39,21 @@ describe('theory', () => {
     const passing = weights(60, 64, 67); passing[0] = 10; passing[4] = 10; passing[7] = 10; passing[2] = 0.5;
     expect(nameChord(passing, 48)).toBe('C');
   });
+  it('names ninth, thirteenth and altered chords, and seventh chords without their fifth', () => {
+    expect(nameChord(weights(60, 64, 70), 48)).toBe('C7');                  // shell voicing C E Bb
+    expect(nameChord(weights(62, 65, 72), 50)).toBe('Dm7');                 // D F C
+    expect(nameChord(weights(65, 69, 72, 76, 79), 53)).toBe('Fmaj9');
+    expect(nameChord(weights(55, 58, 62, 65, 69), 43)).toBe('Gm9');
+    expect(nameChord(weights(60, 64, 67, 70, 74), 48)).toBe('C9');
+    expect(nameChord(weights(60, 64, 70, 73), 48)).toBe('C7b9');            // read as Bbdim before
+    expect(nameChord(weights(60, 64, 70, 69), 48)).toBe('C13');             // C E Bb A
+    expect(nameChord(weights(60, 65, 67, 70, 74), 48)).toBe('C9sus4');      // read as Bbadd9/C before
+    expect(nameChord(weights(60, 65, 67, 70), 48)).toBe('C7sus4');
+    // Without its fifth a seventh chord needs its root in the bass: G D E over G stays a G, not Em7/G.
+    expect(nameChord(weights(55, 62, 64), 43)).toBe('G5');
+    expect(nameChord(weights(60, 67, 69), 48)).toBe('C5');
+    expect(nameChord(weights(64, 67, 74), 52)).toBe('Em7');                // the same notes over E are an Em7 shell
+  });
 });
 
 describe('melodic lines', () => {

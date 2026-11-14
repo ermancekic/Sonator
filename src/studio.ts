@@ -7,6 +7,7 @@ import { fullScope } from './engine.js';
 import { encodePng } from './images.js';
 import { encodeMidi } from './midi.js';
 import { diffMusic, flattenTrack, ticksPerBar } from './music.js';
+import { hasPitch } from './patch.js';
 import { plotScore, plotSound, plotThumbnail } from './plots.js';
 import { analyzeSong, type StemLevel } from './song-analysis.js';
 import { AppError, type Store } from './store.js';
@@ -151,9 +152,10 @@ export class Studio {
     const audible = document.tracks.filter(track => !track.muted);
     return plotScore({
       title, from: bars.from, to: bars.to, ticksPerBar: ticksPerBar(document), beatsPerBar: document.timeSignature[0],
-      tracks: audible.filter(track => track.kind === 'synth').map(track => ({ id: track.id, notes: flattenTrack(document, track) })),
+      tracks: audible.filter(track => track.kind === 'synth' && hasPitch(track.patch)).map(track => ({ id: track.id, notes: flattenTrack(document, track) })),
       lanes: audible.flatMap(track => {
-        if (track.kind !== 'drums') return [];
+        // A noise texture has no pitch to place in the roll: it gets a lane like a drum, drawn with its note lengths.
+        if (track.kind === 'synth') return hasPitch(track.patch) ? [] : [{ label: track.id, hits: flattenTrack(document, track), sustained: true }];
         const notes = flattenTrack(document, track);
         return track.kit.lanes.map(lane => ({ label: lane.id, hits: notes.filter(note => note.pitch === lane.midi) }));
       }),

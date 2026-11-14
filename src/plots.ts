@@ -258,8 +258,8 @@ export interface ScorePlot {
   ticksPerBar: number; beatsPerBar: number;
   /** Pitched tracks: notes at absolute song ticks. */
   tracks: { id: string; notes: ScoreNote[] }[];
-  /** Drum lanes in display order: hits at absolute song ticks. */
-  lanes: { label: string; hits: { start: number; velocity: number }[] }[];
+  /** Drum and noise lanes in display order: hits at absolute song ticks; sustained lanes draw each hit's length. */
+  lanes: { label: string; hits: { start: number; velocity: number; length?: number }[]; sustained?: boolean }[];
   /** Per bar of the whole song (index 0 = bar 1). */
   chords: string[]; energyDb: number[];
   /** Pitch classes of the key, shaded in the roll. */
@@ -282,7 +282,10 @@ export function plotScore(input: ScorePlot): Canvas {
   const rows = high - low + 1;
   const rowH = Math.max(3, Math.min(10, Math.floor(340 / rows)));
   const rulerY = 30, rollY = 64, rollH = rows * rowH;
-  const lanes = input.lanes.filter(lane => lane.hits.some(hit => hit.start >= fromTick && hit.start < toTick));
+  // A sustained hit shows wherever it overlaps the bars; a drum hit only where it starts.
+  const shown = (lane: ScorePlot['lanes'][number], hit: ScorePlot['lanes'][number]['hits'][number]) =>
+    lane.sustained && hit.length ? hit.start < toTick && hit.start + hit.length > fromTick : hit.start >= fromTick && hit.start < toTick;
+  const lanes = input.lanes.filter(lane => lane.hits.some(hit => shown(lane, hit)));
   const laneH = 9, drumY = rollY + rollH + 14, drumH = lanes.length * laneH;
   const energyY = drumY + (lanes.length ? drumH + 14 : 0), energyH = 44;
   const legendY = energyY + energyH + 22;
@@ -342,8 +345,10 @@ export function plotScore(input: ScorePlot): Canvas {
       const label = lane.label.slice(0, 7).toUpperCase();
       drawText(canvas, plotX - 8 - textWidth(label), y + 1, label, COLORS.muted);
       for (const hit of lane.hits) {
-        if (hit.start < fromTick || hit.start >= toTick) continue;
-        fillRect(canvas, xOf(hit.start), y + 1, 4, laneH - 2, hit.velocity >= 115 ? COLORS.text : COLORS.amber, hit.velocity <= 70 ? 0.5 : 1);
+        if (!shown(lane, hit)) continue;
+        const x0 = Math.max(plotX, xOf(hit.start));
+        const w = lane.sustained && hit.length ? Math.max(4, Math.min(plotX + plotW, xOf(hit.start + hit.length)) - x0 - 1) : 4;
+        fillRect(canvas, x0, y + 1, w, laneH - 2, hit.velocity >= 115 ? COLORS.text : COLORS.amber, hit.velocity <= 70 ? 0.5 : 1);
       }
     });
     strokeRect(canvas, plotX - 1, drumY - 1, plotW + 2, drumH + 2, COLORS.gridStrong);

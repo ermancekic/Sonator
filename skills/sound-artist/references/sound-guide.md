@@ -1,6 +1,6 @@
 # Sound Guide
 
-Version 2026-11-13.2 · `sonator://sound-guide`
+Version 2026-11-14.1 · `sonator://sound-guide`
 
 Working rules for sound effects and music made with Sonator, plus the review checklists that `record_review` expects. Sonator is a deterministic synthesizer: you set notes and parameters, it renders them. You decide what sounds right.
 
@@ -100,9 +100,9 @@ Patterns are reusable: a pattern placed four times is written once. Editing it c
 
 ## Music: reading the analysis
 
-`inspect_asset` returns `music` for a song. Check it against your plan:
+`inspect_asset` returns `music` for a song. Harmony, key fit and clashes are read from the notes of pitched synth tracks; levels, energy and the loop seam are measured on the render. Drums and tracks that only play noise (`noise`, `pink`, `lfsr`; marked `unpitched` in `tracks`) do not count for the harmony, so a rain or crackle texture can sit on any note. Check it against your plan:
 
-- `chords` – one entry per bar, named from the notes that actually sound (two names when the harmony changes mid-bar). It must match the progression you intended. `?` means the notes form no known chord; a single note name means only one pitch class sounds.
+- `chords` – one entry per bar, named from the notes that actually sound (two names when the harmony changes mid-bar). It must match the progression you intended. Names cover triads, sus, 6, 7, 9, 7b9 and 13 chords; a seventh chord is recognised without its fifth, and richer chords show as a close relative, for example an 11th as a 9th. `?` means the notes form no known chord; a single note name means only one pitch class sounds.
 - `inKeyPct` and `outOfKey` – notes outside the key. A few are fine when meant (a raised leading tone in minor, a passing chromatic note); many mean wrong notes or a wrong key setting.
 - `clashes` – sustained notes a semitone apart in different tracks. Fix them unless the dissonance is the point.
 - `tracks` – per track: note count, `range`, `density` (notes per active bar), `maxPolyphony`, `rmsDb`, `centroidHz`, `bandsDb`, `activeBars`. Lead, bass and drums should be within about 4 dB RMS of each other, pads 6–10 dB below. Two tracks that are both loud in the same band mask each other.
@@ -110,7 +110,7 @@ Patterns are reusable: a pattern placed four times is written once. Editing it c
 - `loopSeam` – the level jump from the last looped bar back to the first.
 - `level.lufs` against the project's `loudness.musicLufs`; correct with `set_master` `gain`. Keep `limiterReductionDb` under 3 dB by lowering track volumes, not by leaning on the limiter.
 
-The image is a piano roll of up to 16 bars: one colour per track, bar numbers and chord names on top, drum lanes below, the level per bar at the bottom. Rows of notes outside the key are darker. Use it to check contour, register separation and rhythm at a glance; use `read_notes` for exact pitches.
+The image is a piano roll of up to 16 bars: one colour per track, bar numbers and chord names on top, lanes for drums and noise-only tracks below, the level per bar at the bottom. Rows of notes outside the key are darker. Use it to check contour, register separation and rhythm at a glance; use `read_notes` for exact pitches.
 
 ## Review checklist for music
 

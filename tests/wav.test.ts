@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PNG } from 'pngjs';
 import { encodePng } from '../src/images.js';
-import { COLORS, createCanvas, drawText, niceStep, plotSound, plotThumbnail, textWidth, waveColumns } from '../src/plots.js';
+import { COLORS, createCanvas, drawText, niceStep, plotScore, plotSound, plotThumbnail, textWidth, waveColumns } from '../src/plots.js';
 import { decodeWav, encodeWav } from '../src/wav.js';
 
 const text = (bytes: Uint8Array, offset: number) => String.fromCharCode(...bytes.subarray(offset, offset + 4));
@@ -89,6 +89,25 @@ describe('plots', () => {
     expect(Math.abs(row - expected)).toBeLessThan(8);
     const png = PNG.sync.read(encodePng(canvas));
     expect([png.width, png.height]).toEqual([1000, 600]);
+  });
+  it('draws noise lanes with their length, also when the note began before the shown bars', () => {
+    const canvas = plotScore({
+      title: 'Lanes', from: 3, to: 4, ticksPerBar: 384, beatsPerBar: 4, chords: [], energyDb: [], noteLabel: pitch => `${pitch}`,
+      tracks: [{ id: 'keys', notes: [{ start: 768, length: 384, pitch: 60, velocity: 100 }] }],
+      lanes: [
+        { label: 'rain', hits: [{ start: 0, length: 4 * 384, velocity: 100 }], sustained: true },  // held from bar 1 to bar 4
+        { label: 'kick', hits: [{ start: 768, length: 384, velocity: 100 }] },                     // a drum hit stays a tick
+      ],
+    });
+    const amber = [...COLORS.amber].join();
+    const rows = Array.from({ length: canvas.height }, (_, y) => {
+      let count = 0;
+      for (let x = 0; x < canvas.width; x++) if (pixel(canvas, x, y).join() === amber) count++;
+      return count;
+    }).filter(count => count > 0);
+    expect(rows).toHaveLength(14);                                  // two lanes, seven pixel rows each
+    expect(rows.slice(0, 7).every(count => count > 900)).toBe(true); // the rain spans both shown bars
+    expect(rows.slice(7).every(count => count === 4)).toBe(true);    // the kick is a four-pixel tick
   });
   it('scales thumbnails to the loudest point and handles silence', () => {
     const quiet = tone.map(value => value * 0.01);

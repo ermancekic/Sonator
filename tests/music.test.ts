@@ -6,7 +6,7 @@ import { applyOperations, createDocument, describeDocument, fullScope, validateD
 import { encodeMidi } from '../src/midi.js';
 import { barRanges, flattenTrack, sequenceOf } from '../src/music.js';
 import { DRUM_KITS, PROFILE_PRESETS } from '../src/presets.js';
-import { patchProblems } from '../src/patch.js';
+import { hasPitch, makePatch, patchProblems } from '../src/patch.js';
 import { analyzeSong, chordsPerBar } from '../src/song-analysis.js';
 import type { EditScope, MusicDocument, Operation, SoundProfile } from '../src/types.js';
 
@@ -337,6 +337,32 @@ describe('song analysis and MIDI', () => {
     expect(issues.map(issue => issue.code)).toEqual(['SILENT_BARS']);
     // Bar 5 still carries the ring-out of bar 4.
     expect(issues[0].message).toContain('6-8');
+  });
+  it('leaves noise-only tracks out of the harmony, the key fit and the clashes', () => {
+    expect(hasPitch(makePatch({ osc1: { wave: 'noise' } }))).toBe(false);
+    expect(hasPitch(makePatch({ osc1: { wave: 'pink' }, osc2: { wave: 'lfsr', level: 0.5 } }))).toBe(false);
+    expect(hasPitch(makePatch({ osc1: { wave: 'noise' }, osc2: { wave: 'sine', level: 0.3 } }))).toBe(true);
+    expect(hasPitch(makePatch({ osc1: { wave: 'square', level: 0 }, osc2: { wave: 'noise', level: 0.5 } }))).toBe(false);
+    const doc = apply(blank({ tracks: [{ id: 'keys', preset: 'e-piano' }, { id: 'rain', preset: 'noise-sweep' }] }), [
+      { op: 'add_pattern', trackId: 'keys', id: 'A' }, { op: 'write_notes', trackId: 'keys', patternId: 'A', lines: ['[A3 C4 E4]:16'] },
+      // Held a semitone above the root and outside A minor: harmless for a texture, a clash for a tone.
+      { op: 'add_pattern', trackId: 'rain', id: 'A' }, { op: 'write_notes', trackId: 'rain', patternId: 'A', lines: ['A#3:16'] },
+      { op: 'arrange', trackId: 'keys', sequence: 'A', from: 1 }, { op: 'arrange', trackId: 'rain', sequence: 'A', from: 1 },
+    ]).document;
+    const silence = { left: new Float32Array(RATE), right: new Float32Array(RATE), sampleRate: RATE };
+    expect(chordsPerBar(doc)[0]).toBe('Am');
+    const { music, issues } = analyzeSong(doc, silence, []);
+    expect(music.inKeyPct).toBe(100);
+    expect(music.clashes).toEqual([]);
+    expect(issues.map(issue => issue.code)).not.toContain('CLASH');
+    expect(music.tracks.find(track => track.id === 'rain')).toMatchObject({ unpitched: true, notes: 1, range: ['A#3', 'A#3'] });
+    expect(music.tracks.find(track => track.id === 'keys')!.unpitched).toBeUndefined();
+    // The same note on a tonal patch counts again.
+    const tonal = apply(doc, [{ op: 'set_instrument', trackId: 'rain', preset: 'warm-pad' }]).document;
+    const again = analyzeSong(tonal, silence, []).music;
+    expect(again.inKeyPct).toBe(75);
+    expect(again.clashes).toEqual([{ bar: 1, beat: 1, a: 'keys A3', b: 'rain A#3', beats: 4 }]);
+    expect(again.tracks.find(track => track.id === 'rain')!.unpitched).toBeUndefined();
   });
   it('flags sustained semitone clashes and a jump at the loop seam', () => {
     const doc = apply(blank(), [

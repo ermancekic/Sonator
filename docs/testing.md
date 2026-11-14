@@ -17,7 +17,7 @@
 | Edit scope | Instrument, mix, structure and song-setting changes need their permission; locked layers and tracks stay unchanged; an edit to a reused pattern that leaks into other bars is rejected and names them. |
 | Notation | Lines, chords, holds, triplets and drum lanes parse; wrong bars are reported with line, bar and count; formatting round-trips. |
 | Songs | Notes play at their place, swing delays off-beats, loops repeat without a gap, seeking restarts held notes, solo and mute work, stems ignore mute. |
-| Song analysis | Chords per bar, key fit, sustained clashes, silent bars, loop seam and per-track levels match constructed songs. |
+| Song analysis | Chords per bar (including ninth, thirteenth and altered chords and shell voicings), key fit, sustained clashes, silent bars, loop seam and per-track levels match constructed songs; noise-only tracks stay out of the harmony and get a lane in the piano roll. |
 | Files | WAV and MIDI bytes match golden files; WAV loop points round-trip; Ogg keeps the exact frame count. |
 | Store | Revisions, idempotency and runs survive a restart; interrupted runs resume; deleting a project removes everything that belongs to it. |
 | Service | REST and MCP share validation; optimistic concurrency and idempotent retries; host and origin checks; MCP can be stopped and started; sessions report their agent. |

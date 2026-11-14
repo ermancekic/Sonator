@@ -26,7 +26,7 @@ export interface ParamSpec {
 const num = (path: string, group: ParamSpec['group'], min: number, max: number, def: number, unit: string, description: string, extra: Partial<ParamSpec> = {}): ParamSpec =>
   ({ path, group, kind: 'number', min, max, default: def, unit, description, scale: 'lin', ...extra });
 const oscParams = (id: 'osc1' | 'osc2', level: number): ParamSpec[] => [
-  { path: `${id}.wave`, group: id, kind: 'enum', default: id === 'osc1' ? 'square' : 'sine', options: WAVES, description: 'Waveform. noise = white, pink = softer noise, lfsr = pitched chip noise.' },
+  { path: `${id}.wave`, group: id, kind: 'enum', default: id === 'osc1' ? 'square' : 'sine', options: WAVES, description: 'Waveform. noise = white, pink = softer noise, lfsr = chip noise whose colour follows the note.' },
   num(`${id}.level`, id, 0, 1, level, '', 'Oscillator level; 0 turns it off.'),
   num(`${id}.semi`, id, -48, 48, 0, 'st', 'Transpose in semitones.'),
   num(`${id}.detune`, id, -100, 100, 0, 'ct', 'Fine tune in cents.'),
@@ -199,4 +199,10 @@ export const paramLegend = () => PATCH_PARAMS.map(spec =>
     : spec.kind === 'enum' ? `${spec.path} ${spec.options!.join('|')}`
       : spec.kind === 'boolean' ? `${spec.path} true|false` : `${spec.path} [semitones]`);
 
-export const isNoise = (osc: Osc) => osc.wave === 'noise' || osc.wave === 'pink';
+/** White and pink noise and the chip LFSR: the note only colours them, they carry no musical pitch. */
+export const isNoise = (osc: Osc) => osc.wave === 'noise' || osc.wave === 'pink' || osc.wave === 'lfsr';
+/**
+ * A patch sounds a musical pitch when at least one audible oscillator plays a tonal wave. Pure noise patches (rain,
+ * crackle, risers, chip noise) are textures: their notes say nothing about harmony, key or clashes.
+ */
+export const hasPitch = (patch: Pick<Patch, 'osc1' | 'osc2'>) => [patch.osc1, patch.osc2].some(osc => osc.level > 0 && !isNoise(osc));
