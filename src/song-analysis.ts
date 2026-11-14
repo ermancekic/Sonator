@@ -281,7 +281,7 @@ export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right
     const plan = planReport(doc, spans, timelines, energyDb);
     music.plan = plan.plan; issues.push(...plan.issues); flagged = plan.flagged;
   }
-  const critic = critique({ doc, timelines, tonal, spans, heard: chords, stems, energyDb });
+  const critic = critique({ doc, timelines, tonal, spans, stems, energyDb });
   music.critic = critic;
   if (extras.audibility) {
     music.audibility = extras.audibility;

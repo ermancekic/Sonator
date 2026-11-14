@@ -2,7 +2,7 @@
 // each finding as the change that would fix it. Findings are hints, not verdicts: a deliberate exception is fine.
 import { PPQ, type CriticFinding, type MusicDocument, type Track, type TrackRole } from './types.js';
 import { chordAt, ticksPerBar, type ChordSpan, type TimelineNote } from './timeline.js';
-import { noteName, parseChord, romanNumeral, usesFlats, type ParsedChord } from './theory.js';
+import { nameChord, noteName, parseChord, romanNumeral, usesFlats, type ParsedChord } from './theory.js';
 
 export interface CriticStem { id: string; rmsDb: number; bandsDb: number[] }
 export interface CriticInput {
@@ -11,10 +11,8 @@ export interface CriticInput {
   timelines: Map<string, TimelineNote[]>;
   /** True for tracks whose notes carry pitch (not drums, not noise textures). */
   tonal: (track: Track) => boolean;
-  /** The planned chord track; empty when there is none. */
+  /** The planned chord track; empty when there is none, and the harmony is then read from the other tracks. */
   spans: ChordSpan[];
-  /** The heard chord of every bar (index 0 = bar 1), as chordsPerBar names it. */
-  heard: string[];
   stems: CriticStem[];
   energyDb: number[];
 }
@@ -71,7 +69,7 @@ function strongTicks(doc: MusicDocument): number[] {
 }
 
 export function critique(input: CriticInput): Critique {
-  const { doc, timelines, spans, heard } = input;
+  const { doc, timelines, spans } = input;
   const barTicks = ticksPerBar(doc), beat = PPQ * 4 / doc.timeSignature[1];
   const flats = usesFlats(doc.key.tonic, doc.key.scale);
   const name = (pitch: number) => noteName(pitch, flats);
@@ -81,13 +79,32 @@ export function critique(input: CriticInput): Critique {
   const find = (code: string, message: string, trackId?: string, bars?: number[]) =>
     findings.push({ code, message, ...(trackId ? { trackId } : {}), ...(bars?.length ? { bars: barList(bars) } : {}) });
 
-  // The chord at a tick: the planned one when there is a chord track, else the heard chord of that half bar.
-  const chordAtTick = (tick: number): ParsedChord | null => {
+  // The chord at a tick: the planned one when there is a chord track. Without one, the chord the other pitched tracks
+  // play in that half bar, so a part is never measured against a harmony it makes itself.
+  const harmonyIds = new Set(doc.tracks.filter(track => timelines.has(track.id) && input.tonal(track)).map(track => track.id));
+  const heardCache = new Map<string, ParsedChord | null>();
+  const chordAtTick = (tick: number, exclude?: string): ParsedChord | null => {
     if (spans.length) return chordAt(spans, tick)?.chord ?? null;
-    const bar = Math.floor(tick / barTicks);
-    const names = (heard[bar] ?? '').split(' ');
-    const text = names.length > 1 && tick % barTicks >= barTicks / 2 ? names[1] : names[0];
-    return text && text !== '-' && text !== '?' ? parseChord(text) : null;
+    const half = barTicks / 2, from = Math.floor(tick / half) * half, key = `${exclude}:${from}`;
+    if (heardCache.has(key)) return heardCache.get(key)!;
+    const weights = new Float64Array(12);
+    let bass: number | null = null;
+    for (const [id, notes] of timelines) {
+      if (id === exclude || !harmonyIds.has(id)) continue;
+      for (const note of notes) {
+        const overlap = Math.min(note.start + note.length, from + half) - Math.max(note.start, from);
+        if (overlap <= 0) continue;
+        weights[note.pitch % 12] += overlap;
+        if (bass === null || note.pitch < bass) bass = note.pitch;
+      }
+    }
+    let present = 0, total = 0;
+    for (const weight of weights) total += weight;
+    for (const weight of weights) if (total > 0 && weight / total >= 0.1) present++;
+    // A single pitch class names no chord; the part is then not judged here.
+    const chord = present >= 2 ? parseChord(nameChord(weights, bass, flats)) : null;
+    heardCache.set(key, chord);
+    return chord;
   };
   const trackOf = (role: TrackRole) => [...roles].find(([, value]) => value === role)?.[0];
 
@@ -122,7 +139,7 @@ export function critique(input: CriticInput): Critique {
     const misses: { bar: number; text: string }[] = [];
     for (const note of line) {
       if (!strong.includes(note.start % barTicks)) continue;
-      const chord = chordAtTick(note.start);
+      const chord = chordAtTick(note.start, melodyId);
       if (!chord) continue;
       checked++;
       if (pitchClasses(chord).has(note.pitch % 12)) fitting++;
@@ -172,7 +189,7 @@ export function critique(input: CriticInput): Critique {
     const misses: { bar: number; text: string }[] = [];
     for (let bar = 1; bar <= doc.bars; bar++) {
       const downbeat = (bar - 1) * barTicks;
-      const chord = chordAtTick(downbeat);
+      const chord = chordAtTick(downbeat, bassId);
       const under = notes.filter(note => note.start <= downbeat + beat / 4 && note.start + note.length > downbeat);
       if (!chord || !under.length) continue;
       const lowest = under.reduce((low, note) => note.pitch < low.pitch ? note : low, under[0]);
