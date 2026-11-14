@@ -182,7 +182,7 @@ describe('music operations', () => {
     const [lead, bass, drums] = edited.document.tracks;
     expect(lead.kind === 'synth' && lead.patch.osc1.wave).toBe('saw');
     expect(bass.kind === 'synth' && bass.patch.filter.cutoff).toBe(900);
-    expect(drums.kind === 'drums' && [drums.kit.lanes[0].patch.osc1.wave, drums.kit.lanes[0].patch.amp.decay, drums.kit.lanes[1].patch.fm]).toEqual(['triangle', 0.2, 3]);
+    expect(drums.kind === 'drums' && [drums.kit.lanes[0].patch.osc1.wave, drums.kit.lanes[0].patch.amp.decay, drums.kit.lanes[1].patch.fm]).toEqual(['triangle', 0.2, 2.4]);
     expect(edited.document).toMatchObject({ bpm: 140, swing: 0.3, loop: { from: 1, to: 8 }, master: { gain: -3 } });
     expect(edited.diff).toMatchObject({ content: [], instruments: ['lead', 'bass', 'drums'], mix: ['master'], settings: ['bpm', 'key', 'swing', 'loop'], structure: [] });
     expect(edited.validation.info).toMatchObject({ bpm: 140, key: 'C major' });
@@ -337,6 +337,22 @@ describe('song analysis and MIDI', () => {
     expect(issues.map(issue => issue.code)).toEqual(['SILENT_BARS']);
     // Bar 5 still carries the ring-out of bar 4.
     expect(issues[0].message).toContain('6-8');
+  });
+  it('names a bar whose bass walks between chord tones as one chord, and counts held notes as active', () => {
+    const doc = apply(blank(), [
+      { op: 'add_pattern', trackId: 'lead', id: 'A', bars: 2 },
+      // Asus4 held over two bars; the bass walks from A to E inside the chord, then to G, which is not in it.
+      { op: 'write_notes', trackId: 'lead', patternId: 'A', lines: ['[A3 D4 E4]:16 | _:16'] },
+      { op: 'add_pattern', trackId: 'bass', id: 'A', bars: 2 },
+      { op: 'write_notes', trackId: 'bass', patternId: 'A', lines: ['A2:8 E2:8 | A2:8 G2:8'] },
+      { op: 'arrange', trackId: 'lead', sequence: 'A _', from: 1 }, { op: 'arrange', trackId: 'bass', sequence: 'A _', from: 1 },
+    ]).document;
+    const bars = chordsPerBar(doc);
+    expect(bars[0]).not.toContain(' ');
+    expect(bars[1]).toContain(' ');
+    const silence = { left: new Float32Array(RATE), right: new Float32Array(RATE), sampleRate: RATE };
+    const { music } = analyzeSong(doc, silence, []);
+    expect(music.tracks.find(track => track.id === 'lead')!.activeBars).toBe('1-2');
   });
   it('leaves noise-only tracks out of the harmony, the key fit and the clashes', () => {
     expect(hasPitch(makePatch({ osc1: { wave: 'noise' } }))).toBe(false);

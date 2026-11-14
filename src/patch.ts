@@ -74,7 +74,7 @@ export const PATCH_PARAMS: readonly ParamSpec[] = [
   num('filter.envAmount', 'filter', -96, 96, 0, 'st', 'How far the filter envelope moves the cutoff.'),
   num('filter.keyTrack', 'filter', 0, 1, 0, '', 'How much the cutoff follows the played note.'),
   ...adsrParams('filter.env', 'filter', { attack: 0.002, decay: 0.2, sustain: 0, release: 0.2 }, 'Filter envelope'),
-  num('fx.drive', 'fx', 0, 1, 0, '', 'Saturation and distortion.'),
+  num('fx.drive', 'fx', 0, 1, 0, '', 'Saturation and distortion. It also raises the level, the more the quieter the note (about +10 dB at 0.2, up to +22 dB at 1): lower amp or the track volume to match.'),
   num('fx.bits', 'fx', 1, 16, 16, 'bit', 'Bit depth; 16 is off, 4-8 is crunchy.', { integer: true }),
   num('fx.downsample', 'fx', 1, 64, 1, 'x', 'Sample-rate reduction; 1 is off.', { integer: true }),
   num('fx.chorus', 'fx', 0, 1, 0, '', 'Stereo chorus amount.'),

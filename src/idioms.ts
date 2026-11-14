@@ -446,7 +446,7 @@ const ARPS: Idiom[] = [
   },
   {
     id: 'arp-chip-triplets', kind: 'arp', name: 'Chiptune triplet arpeggio',
-    description: 'Root, third and fifth in sixteenth-note triplets (grid 6): the fast NES arpeggio that makes one pulse channel sound like a chord. Use chip-pulse-12 or chip-pulse-25; for the full blur use the chip-arp instrument instead.',
+    description: 'Root, third and fifth in sixteenth-note triplets (grid 6): the fast NES arpeggio that makes one pulse channel sound like a chord. Use chip-pulse-12 or chip-pulse-25. The chip-arp instrument blurs even more but always plays a major triad, so keep it for major chords.',
     tags: ['chiptune', 'overworld', 'battle', 'upbeat', 'retro', 'adventure'], bars: 1, grid: 6, relativeTo: 'chord', octave: 4, follow: 'chord',
     lines: ['(1:1 3:1 5:1)!8'],
   },

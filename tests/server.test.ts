@@ -185,9 +185,12 @@ describe('MCP', () => {
     const guide = await rpc<{ contents: { text: string }[] }>(app, 'resources/read', { uri: 'sonator://sound-guide' });
     expect(guide.contents[0].text).toContain('Review checklist');
     const bell = await call<{ patch: { fm: number }; params: Record<string, unknown>; parameters: unknown[] }>(app, 'list_presets', { name: 'bell' });
-    expect(bell.patch.fm).toBe(3);
-    expect(bell.params.fm).toBe(3);
+    expect(bell.patch.fm).toBe(2.4);
+    expect(bell.params.fm).toBe(2.4);
     expect(bell.parameters.length).toBeGreaterThan(30);
+    // Kits name the lanes their drum notation uses.
+    const catalog = await call<{ kits: { name: string; lanes: string[] }[] }>(app, 'list_presets', {});
+    expect(catalog.kits.find(kit => kit.name === 'electro')!.lanes).toEqual(expect.arrayContaining(['kick', 'snare', 'hat']));
     expect((await callError(app, 'list_presets', { name: 'nope' })).code).toBe('UNKNOWN_PRESET');
   });
 

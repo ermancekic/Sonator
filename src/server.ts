@@ -189,6 +189,9 @@ export async function createApp(options: { databasePath?: string; dataDir?: stri
   app.post<{ Params: { id: string } }>('/api/assets/:id/normalize', async request => {
     const body = editBody.parse(request.body);
     const level = await studio.normalizeGain(request.params.id, body.target);
+    // Already on target: no revision that changes nothing (a stale expectedRevision still gets its conflict).
+    const head = store.getAsset(request.params.id).revision;
+    if (head.id === body.expectedRevision && head.document.master.gain === level.gain) return { changed: false, revisionId: head.id, level };
     const result = store.apply(request.params.id, { expectedRevision: body.expectedRevision, requestId: body.requestId, label: `Normalized to ${level.target} ${level.unit}`, editScope: { allowMixChanges: true }, operations: [{ op: 'set_master', gain: level.gain }] });
     return { ...compactApplyResult(result), level };
   });
@@ -198,7 +201,12 @@ export async function createApp(options: { databasePath?: string; dataDir?: stri
     const { asset, revision } = store.getAsset(request.params.id);
     const candidate = balance.operations.length ? applyOperations(revision.document, balance.operations, { allowMixChanges: true }).document : revision.document;
     const level = await studio.gainFor(asset.projectId, candidate, body.target);
-    const result = store.apply(request.params.id, { expectedRevision: body.expectedRevision, requestId: body.requestId, label: 'Mix balanced', editScope: { allowMixChanges: true }, operations: [...balance.operations, { op: 'set_master', gain: level.gain }] });
+    const operations = [...balance.operations, ...(level.gain !== candidate.master.gain ? [{ op: 'set_master' as const, gain: level.gain }] : [])];
+    if (!operations.length) {
+      if (revision.id !== body.expectedRevision) throw new AppError('REVISION_CONFLICT', 'The asset has changed in the meantime. Reload the current revision.', 409);
+      return { changed: false, revisionId: revision.id, tracks: balance.tracks, level };
+    }
+    const result = store.apply(request.params.id, { expectedRevision: body.expectedRevision, requestId: body.requestId, label: 'Mix balanced', editScope: { allowMixChanges: true }, operations });
     return { ...compactApplyResult(result), tracks: balance.tracks, level };
   });
   // Listening notes.

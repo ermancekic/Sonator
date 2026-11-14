@@ -80,6 +80,13 @@ describe('composing with a plan', () => {
     // A range past the end is cut to the song; one that starts after it is an error.
     expect((await call<{ bars: { to: number } }>(app, 'read_score', { assetId: song.assetId, bars: { from: 17, to: 40 } })).bars.to).toBe(20);
     expect((await callError(app, 'read_score', { assetId: song.assetId, bars: { from: 25, to: 30 } })).code).toBe('INVALID_BARS');
+    // A strummed chord has notes between the grid steps; the row lists them instead of dropping them silently.
+    const strummed = await call<{ revisionId: string }>(app, 'apply_operations', {
+      assetId: song.assetId, expectedRevision: song.revisionId, requestId: 'strum', editScope: { allowStructureChanges: true },
+      operations: [{ op: 'add_pattern', trackId: 'lead', id: 'S' }, { op: 'write_notes', trackId: 'lead', patternId: 'S', lines: ['[A3 C4 E4]:16'] }, { op: 'transform_notes', trackId: 'lead', patternId: 'S', strum: 6 }, { op: 'arrange', trackId: 'lead', sequence: 'S', from: 19 }],
+    });
+    const rows = (await call<{ rows: { bar: number; offGrid?: Record<string, string> }[] }>(app, 'read_score', { assetId: song.assetId, bars: { from: 19, to: 19 }, revisionId: strummed.revisionId })).rows;
+    expect(rows[0].offGrid?.lead).toMatch(/^(C4|E4)@1\.\d+/);
   });
   it('normalizes loudness and balances the mix by role in one revision each', async () => {
     const app = await open();
@@ -88,11 +95,18 @@ describe('composing with a plan', () => {
     const normalized = await call<{ revisionId: string; level: { after: number; target: number; unit: string } }>(app, 'normalize_loudness', { assetId: song.assetId, expectedRevision: song.revisionId, requestId: 'norm' });
     expect(normalized.level.unit).toBe('LUFS');
     expect(Math.abs(normalized.level.after - normalized.level.target)).toBeLessThan(0.6);
+    const again = await call<{ changed?: boolean; revisionId: string }>(app, 'normalize_loudness', { assetId: song.assetId, expectedRevision: normalized.revisionId, requestId: 'norm-again' });
+    expect(again).toMatchObject({ changed: false, revisionId: normalized.revisionId });
     const balanced = await call<{ revisionId: string; tracks: { id: string; role: string }[]; reference: string }>(app, 'balance_mix', { assetId: song.assetId, expectedRevision: normalized.revisionId, requestId: 'balance' });
     expect(balanced.reference).toBe('lead');
     expect(balanced.tracks.find(track => track.id === 'bass')?.role).toBe('bass');
     const detail = await call<{ revision: { label: string } }>(app, 'get_asset', { assetId: song.assetId });
     expect(detail.revision.label).toBe('Mix balanced');
+    // The editor's button does the same through REST; pressed again on target, it makes no revision.
+    const press = async (expectedRevision: string, requestId: string) =>
+      (await app.inject({ method: 'POST', url: `/api/assets/${song.assetId}/normalize`, payload: { expectedRevision, requestId } })).json() as { revisionId: string; changed?: boolean };
+    const first = await press(balanced.revisionId, 'rest-1');
+    expect(await press(first.revisionId, 'rest-2')).toMatchObject({ changed: false, revisionId: first.revisionId });
   });
 });
 
@@ -167,6 +181,26 @@ describe('exports for games', () => {
       expect(map.sprite.step_2[0]).toBeGreaterThan(map.sprite.step[1]);
       expect(map.sonator.randomize.pitchCents).toBe(50);
       expect(existsSync(sprite.files[0].path)).toBe(true);
+    } finally { await closeAll(); rmSync(dir, { recursive: true, force: true }); }
+  });
+  it('counts the bars and section times of a cut loop from its start and reports each audio file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sonator-features-'));
+    try {
+      const app = await open({ dataDir: dir });
+      const { id } = await project(app);
+      const song = await plannedSong(app, id);
+      await call(app, 'apply_operations', { assetId: song.assetId, expectedRevision: song.revisionId, requestId: 'loop', editScope: { allowSongSettings: true }, operations: [{ op: 'song_settings', loop: { from: 5, to: 16 } }] });
+      type Written = { files: { path: string; audio?: unknown }[] };
+      const cut = await call<Written>(app, 'export_asset', { assetId: song.assetId, format: 'wav', loop: 'cut', metadata: true, outputDir: join(dir, 'cut') });
+      // Twelve bars of two seconds, the loop over all of them.
+      expect(cut.files[0].audio).toEqual({ seconds: 24, frames: 24 * 44100, sampleRate: 44100, loop: { startSample: 0, lengthSamples: 24 * 44100, startSeconds: 0, endSeconds: 24 } });
+      const meta = JSON.parse(readFileSync(cut.files[1].path, 'utf8'));
+      expect(meta).toMatchObject({ bars: 12, songBars: { from: 5, to: 16, total: 20 }, beatCount: 48 });
+      // Sections keep their song bars, cut to the loop; seconds count from the file's start. The stinger lies outside.
+      expect(meta.sections).toEqual([
+        expect.objectContaining({ name: 'A', from: 5, to: 8, startSeconds: 0, endSeconds: 8 }),
+        expect.objectContaining({ name: 'B', from: 9, to: 16, startSeconds: 8, endSeconds: 24 }),
+      ]);
     } finally { await closeAll(); rmSync(dir, { recursive: true, force: true }); }
   });
 });

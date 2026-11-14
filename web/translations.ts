@@ -628,6 +628,7 @@ export const EN: Record<string, string> = {
   'Mix ausbalancieren': 'Balance mix',
   'Stellt die Spuren nach ihren Rollen ein (Melodie, Bass und Schlagzeug vorn, Begleitung dahinter) und gleicht danach die Lautheit an.': 'Sets the tracks by their roles (melody, bass and drums in front, accompaniment behind), then matches the loudness.',
   'Mix ausbalanciert, Lautheit {after} {unit}': 'Mix balanced, loudness {after} {unit}',
+  'Der Pegel stimmt schon ({after} {unit}), nichts geändert.': 'The level is already right ({after} {unit}); nothing changed.',
   // Chord track, plan and patterns that follow
   'Plan': 'Plan',
   'Stinger': 'Stinger',

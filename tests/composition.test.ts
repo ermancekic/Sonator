@@ -90,6 +90,20 @@ describe('chord symbols and Roman numerals', () => {
     expect(names(figure.map(pitch => followPitch(pitch, am, g, 'root', aMinor)))).toEqual(['G3', 'A#3', 'D4', 'G4']);
     expect(names(figure.map(pitch => followPitch(pitch, am, g, 'scale', aMinor)))).toEqual(['G3', 'B3', 'D4', 'G4']);
   });
+  it('keeps a seventh the reference takes from its scale the seventh of every chord', () => {
+    const fMajor: SongKey = { tonic: 'F', scale: 'major' };
+    const f = parseChord('F', fMajor)!;
+    const figure = [65, 72, 76]; // F4 C5 E5: the E is the major seventh F major adds to a plain F
+    // Under a minor iv the seventh is the chord's own minor seventh (Ab), not the key's A.
+    expect(names(figure.map(pitch => followPitch(pitch, f, parseChord('Bbm7', fMajor)!, 'chord', fMajor)))).toEqual(['A#4', 'F5', 'G#5']);
+    expect(names(figure.map(pitch => followPitch(pitch, f, parseChord('Bbm', fMajor)!, 'chord', fMajor)))).toEqual(['A#4', 'F5', 'G#5']);
+    expect(names(figure.map(pitch => followPitch(pitch, f, parseChord('Bb', fMajor)!, 'chord', fMajor)))).toEqual(['A#4', 'F5', 'A5']);
+    expect(names(figure.map(pitch => followPitch(pitch, f, parseChord('C', fMajor)!, 'chord', fMajor)))).toEqual(['C4', 'G4', 'A#4']);
+    // Written as chord tones: a borrowed chord takes its sevenths from the scale it comes from.
+    expect(noteName(degreePitch(7, 0, 4, 'chord', fMajor, parseChord('Bbm', fMajor)!))).toBe('G#5');
+    expect(noteName(degreePitch(7, 0, 3, 'chord', aMinor, parseChord('E', aMinor)!))).toBe('D4');
+    expect(noteName(degreePitch(7, 0, 4, 'chord', fMajor, parseChord('Db', fMajor)!))).toBe('C5');
+  });
 });
 
 describe('notation macros and articulation', () => {
@@ -272,6 +286,8 @@ describe('automation and inserts', () => {
     expect(() => apply(loud(), [{ op: 'set_automation', trackId: 'arp', param: 'pan', points: '1:2' }])).toThrow(/pan takes values from -1 to 1/);
     expect(() => apply(loud(), [{ op: 'set_automation', trackId: 'arp', param: 'volume', points: 'nonsense' }])).toThrow(/is not a point/);
     expect(apply(doc, [{ op: 'set_automation', trackId: 'arp', param: 'volume', clear: true }]).tracks[0].automation).toBeUndefined();
+    // clear with points is ambiguous: rejected instead of silently dropping the points.
+    expect(() => apply(doc, [{ op: 'set_automation', trackId: 'arp', param: 'volume', clear: true, points: '1:-6' }])).toThrow(/points or clear: true, not both/);
   });
   it('ducks a track under another and applies EQ and compression', () => {
     const doc = apply(loud(), [

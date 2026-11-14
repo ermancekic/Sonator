@@ -384,8 +384,8 @@ export function plotScore(input: ScorePlot): Canvas {
 export interface OverviewPlot {
   title: string;
   bars: number;
-  /** Per track and bar (index 0 = bar 1): how many notes start there, and whether the track is pitched. */
-  tracks: { id: string; notes: number[]; pitched: boolean }[];
+  /** Per track and bar (index 0 = bar 1): how many notes start there, whether a note sounds there, and whether the track is pitched. */
+  tracks: { id: string; notes: number[]; sounding?: boolean[]; pitched: boolean }[];
   sections: { name: string; from: number; to: number; energy?: number }[];
   /** Chord names per bar as heard, and the bars that depart from the plan. */
   chords: string[];
@@ -407,23 +407,25 @@ export function plotOverview(input: OverviewPlot): Canvas {
   drawText(canvas, 12, 10, input.title.slice(0, 160).toUpperCase(), COLORS.text);
   const barW = plotW / input.bars;
   const xOf = (bar: number) => plotX + (bar - 1) * barW;
+  /** A label cut to fit a width in pixels; empty when not even one character fits. */
+  const fit = (label: string, room: number) => { let text = label; while (text && textWidth(text) > room) text = text.slice(0, -1); return text; };
   // Sections as labelled bands; their planned energy as a small number.
   input.sections.forEach((section, index) => {
     const x0 = xOf(section.from), x1 = xOf(section.to + 1);
     fillRect(canvas, x0 + 1, sectionY, x1 - x0 - 2, 14, index % 2 ? COLORS.grid : COLORS.gridStrong);
-    const label = `${section.name}${section.energy ? ` ${section.energy}` : ''}`.toUpperCase();
-    if (textWidth(label) < x1 - x0 - 6) drawText(canvas, x0 + 4, sectionY + 4, label, COLORS.text);
+    const label = fit(`${section.name}${section.energy ? ` ${section.energy}` : ''}`.toUpperCase(), x1 - x0 - 6);
+    if (label) drawText(canvas, x0 + 4, sectionY + 4, label, COLORS.text);
   });
   if (input.loop) fillRect(canvas, xOf(input.loop.from), sectionY - 4, xOf(input.loop.to + 1) - xOf(input.loop.from), 2, COLORS.amber);
   const step = barW >= 30 ? 1 : barW >= 15 ? 2 : barW >= 8 ? 4 : 8;
-  for (let bar = 1; bar <= input.bars; bar++) {
-    const x = Math.round(xOf(bar));
-    fillRect(canvas, x, chordY, 1, gridH + (gridY - chordY), (bar - 1) % 4 === 0 ? COLORS.gridStrong : COLORS.grid);
-    if ((bar - 1) % step === 0) {
-      const chord = input.chords[bar - 1] ?? '';
-      const room = Math.max(1, Math.floor((barW * step - 6) / 6));
-      drawText(canvas, x + 3, chordY + 2, chord.split(' ')[0].slice(0, room), input.flagged.has(bar) ? COLORS.red : COLORS.muted);
-    }
+  // Bar lines first, so no line runs through a chord name.
+  for (let bar = 1; bar <= input.bars; bar++) fillRect(canvas, Math.round(xOf(bar)), chordY, 1, gridH + (gridY - chordY), (bar - 1) % 4 === 0 ? COLORS.gridStrong : COLORS.grid);
+  for (let bar = 1; bar <= input.bars; bar += step) {
+    const chord = input.chords[bar - 1] ?? '';
+    const room = barW * step - 5;
+    // Both halves of a bar when they fit, else the first, cut to the room there is.
+    const label = textWidth(chord) <= room ? chord : fit(chord.split(' ')[0], room);
+    if (label) drawText(canvas, Math.round(xOf(bar)) + 3, chordY + 2, label, input.flagged.has(bar) ? COLORS.red : COLORS.muted);
   }
   const most = Math.max(1, ...input.tracks.flatMap(track => track.notes));
   input.tracks.forEach((track, row) => {
@@ -433,8 +435,9 @@ export function plotOverview(input: OverviewPlot): Canvas {
     const color = TRACK_COLORS[row % TRACK_COLORS.length];
     for (let bar = 1; bar <= input.bars; bar++) {
       const count = track.notes[bar - 1] ?? 0;
-      if (!count) continue;
-      fillRect(canvas, xOf(bar) + 1, y + 2, Math.max(1, barW - 2), rowH - 4, color, 0.25 + 0.75 * Math.min(1, count / most));
+      // A bar where a held note sounds but none starts is drawn faint, so a long pad does not look like a gap.
+      if (!count && !track.sounding?.[bar - 1]) continue;
+      fillRect(canvas, xOf(bar) + 1, y + 2, Math.max(1, barW - 2), rowH - 4, color, count ? 0.25 + 0.75 * Math.min(1, count / most) : 0.15);
     }
   });
   strokeRect(canvas, plotX - 1, gridY - 1, plotW + 2, gridH + 2, COLORS.gridStrong);

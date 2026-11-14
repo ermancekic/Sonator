@@ -9,7 +9,7 @@ import { chordTimeline, flattenTrack, ticksPerBar, type ChordSpan, type Timeline
 import { CHORD_TONE_SHARE, nameChord, noteName, parseNote, romanNumeral, scalePitchClasses, usesFlats, type ParsedChord } from './theory.js';
 import { PPQ, type AnalysisReport, type Issue, type MusicDocument, type PlanReport, type SynthTrack, type Track, type TrackStats } from './types.js';
 
-export interface StemLevel { id: string; peakDb: number; rmsDb: number; centroidHz: number; bandsDb: number[]; sharpness?: number | null }
+export interface StemLevel { id: string; peakDb: number; rmsDb: number; centroidHz: number; bandsDb: number[]; activeRmsDb?: number; sharpness?: number | null }
 /** The render around the loop seam as it plays when looping: `at` is the frame where the loop jumps back. */
 export interface SeamAudio { left: Float32Array; right: Float32Array; at: number }
 export interface SongExtras {
@@ -58,16 +58,22 @@ export function chordsPerBar(doc: MusicDocument): string[] {
   const barTicks = ticksPerBar(doc);
   const flats = usesFlats(doc.key.tonic, doc.key.scale);
   const notes = harmonyNotes(doc, chordTimeline(doc));
-  const window = (from: number, to: number) => { const sound = soundWindow(notes, from, to); return { name: nameChord(sound.weights, sound.bass, flats), classes: sound.classes }; };
+  const window = (from: number, to: number) => {
+    const sound = soundWindow(notes, from, to);
+    let mask = 0;
+    for (let pc = 0; pc < 12; pc++) if (sound.total > 0 && sound.weights[pc] / sound.total >= CHORD_TONE_SHARE) mask |= 1 << pc;
+    return { name: nameChord(sound.weights, sound.bass, flats), classes: sound.classes, mask };
+  };
   const halves = doc.timeSignature[0] % 2 === 0;
   return Array.from({ length: doc.bars }, (_, bar) => {
     const from = bar * barTicks, to = from + barTicks;
     const whole = window(from, to);
     if (!halves) return whole.name;
     // Harmony often moves twice a bar. Show both halves when each is a full chord of its own; a thin half (a bass
-    // note, two melody notes) says too little, so the bar is then named as a whole.
+    // note, two melody notes) says too little, so the bar is then named as a whole. So is a bar whose halves sound the
+    // same pitch classes: a bass walking between the chord's own tones (A to E under Asus4) does not change the chord.
     const a = window(from, from + barTicks / 2), b = window(from + barTicks / 2, to);
-    return a.classes >= 3 && b.classes >= 3 && a.name !== b.name ? `${a.name} ${b.name}` : whole.name;
+    return a.classes >= 3 && b.classes >= 3 && a.name !== b.name && a.mask !== b.mask ? `${a.name} ${b.name}` : whole.name;
   });
 }
 
@@ -110,7 +116,7 @@ function planReport(doc: MusicDocument, spans: ChordSpan[], timelines: Map<strin
   const contradictions: string[] = [];
   for (const a of sections) for (const b of sections) {
     if (a.energy === undefined || b.energy === undefined || a.energy >= b.energy) continue;
-    if (a.energyDb >= b.energyDb - 0.5) contradictions.push(`${b.name} (energy ${b.energy}, ${b.energyDb} dB) is not louder than ${a.name} (energy ${a.energy}, ${a.energyDb} dB)`);
+    if (a.energyDb >= b.energyDb - 0.5) contradictions.push(`${b.name} (energy ${b.energy}, ${b.energyDb} dB) is not at least 0.5 dB louder than ${a.name} (energy ${a.energy}, ${a.energyDb} dB)`);
   }
   if (contradictions.length) issues.push({ code: 'PLAN_ENERGY', severity: 'warning', message: `The levels do not follow the planned energy: ${contradictions.slice(0, 3).join('; ')}. Add or remove parts, raise velocities or automate the volume.` });
   const registers: PlanReport['registers'] = [];
@@ -244,6 +250,12 @@ export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right
   const tracks: TrackStats[] = audible.map(track => {
     const notes = timelines.get(track.id)!;
     const bars = [...new Set(notes.map(note => note.bar))];
+    // A held note is active in every bar it sounds in, not only where it starts.
+    const covered = new Set<number>();
+    for (const note of notes) {
+      const last = Math.min(doc.bars, Math.floor((note.start + Math.max(1, note.length) - 1) / barTicks) + 1);
+      for (let bar = note.bar; bar <= last; bar++) covered.add(bar);
+    }
     const pitches = notes.map(note => note.pitch);
     const level = levels.get(track.id);
     return {
@@ -252,8 +264,9 @@ export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right
       ...(track.kind === 'synth' && !tonal(track) ? { unpitched: true } : {}),
       density: bars.length ? round(notes.length / bars.length, 1) : 0,
       maxPolyphony: track.kind === 'synth' ? polyphony(notes) : 0,
-      peakDb: level?.peakDb ?? -200, rmsDb: level?.rmsDb ?? -200, centroidHz: level?.centroidHz ?? 0, bandsDb: level?.bandsDb ?? [],
-      activeBars: barRanges(bars),
+      peakDb: level?.peakDb ?? -200, rmsDb: level?.rmsDb ?? -200, ...(level?.activeRmsDb !== undefined ? { activeRmsDb: level.activeRmsDb } : {}),
+      centroidHz: level?.centroidHz ?? 0, bandsDb: level?.bandsDb ?? [],
+      activeBars: barRanges([...covered]),
       ...(level?.sharpness !== undefined ? { sharpness: level.sharpness } : {}),
     };
   });

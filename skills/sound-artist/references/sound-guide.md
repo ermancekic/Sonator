@@ -1,6 +1,6 @@
 # Sound Guide
 
-Version 2026-11-14.2 · `sonator://sound-guide`
+Version 2026-11-15.1 · `sonator://sound-guide`
 
 Working rules for sound effects and music made with Sonator, plus the review checklists that `record_review` expects. Sonator is a deterministic synthesizer: you set notes and parameters, it renders them. You decide what sounds right.
 
@@ -91,16 +91,16 @@ List what is still wrong as `issues`. An empty list means you found nothing left
 
 ## Music: plan before you write, and write the plan down
 
-Decide these before the first note, then record them with `set_plan` and `set_chords` so the analysis can check the music against them:
+Decide these before the first note, then record them with `set_plan` and `set_chords` so the analysis can check the music against them. Each `set_plan` field you send replaces that field (`sections`, `roles`, `notes`); fields you leave out stay as they are, and `notes: ""` clears the notes.
 
 - **Key and tempo.** Calm scenes sit around 70–90 bpm, exploring 100–120, action 130–160, a boss fight up to 180. Minor keys read as tense or sad, major as bright, dorian and mixolydian as adventurous.
 - **Form.** Game music loops. Eight or sixteen bars in four-bar phrases (A A B A, or A B A C) are enough for a theme; reuse patterns so the listener recognises it. Name the sections in the plan with an `energy` from 1 to 5; `inspect_asset` reports when the measured levels do not follow it.
-- **Roles and registers.** One track per job: a lead for the melody, something for harmony (a pad, comping or an arpeggio), a bass, drums. Four tracks carry most game music; a chiptune profile allows no more. Give each role a register in the plan (`low`, `high`); leaving it is reported.
+- **Roles and registers.** One track per job: a lead for the melody, something for harmony (a pad, comping or an arpeggio), a bass, drums. Four tracks carry most game music; the chiptune-8bit profile allows no more than four (chiptune-16bit eight). Give each role a register in the plan (`low`, `high`); leaving it is reported.
 - **Chords.** Write one chord per bar or half bar into the chord track first. Reliable progressions: in minor i–VI–III–VII (Am F C G) or i–iv–VII–III; in major I–V–vi–IV (C G Am F) or I–vi–IV–V. Roman numerals count the key's own scale, so in A minor `VI` is F; `V7` in minor gives the raised leading tone. `b` and `#` are read against the major scale, the way borrowed chords are written, unless the key already alters that step: `bVII` is C in D major and in D mixolydian, `#vii°` is G#dim in A minor. `find_idioms` with kind `progression` lists more by mood.
 
 ## Music: writing the parts
 
-- **Accompaniment follows the chords.** Write bass lines, arpeggios and comping once and let them follow the chord track (`add_pattern` with `follow`). `chord` maps chord tones to chord tones (a third stays a third, passing notes keep their scale steps) — the right choice for bass, arpeggios and comping. `scale` moves a figure by scale steps (sequences, riffs that stay in key); `root` moves it in parallel (power chords, chiptune riffs). Write the figure against the tonic chord, or name another with `chordRef`. With `relativeTo: "chord"` numbers are chord tones (`1 3 5 7 8`, `-5` below), which reads well for such patterns.
+- **Accompaniment follows the chords.** Write bass lines, arpeggios and comping once and let them follow the chord track (`add_pattern` with `follow`). `chord` maps chord tones to chord tones (a third stays a third, passing notes keep their scale steps) — the right choice for bass, arpeggios and comping. `scale` moves a figure by scale steps (sequences, riffs that stay in key); `root` moves it in parallel (power chords, chiptune riffs). Write the figure against the tonic chord, or name another with `chordRef`. With `relativeTo: "chord"` numbers are chord tones (`1 3 5 7 8`, `-5` below), which reads well for such patterns. A note the reference chord does not name but its scale adds (the 7 over a plain tonic triad, the 9) becomes the same degree of each new chord, so a seventh stays a seventh (Ab under Bbm7 in F major). A following pattern moves to each chord's root the nearer way, at most six semitones up or down from the reference root; to keep a part in its register, pick a `chordRef` in the middle of the progression (in F major `chordRef: "C7"` keeps a bass written at G1–F2 from climbing).
 - **Pads** can use chord symbols in braces (`{Am7}:16`); they voice themselves within the `voicing` register with the smallest movement from chord to chord. Do not use braces in a following pattern.
 - **Bass** plays the root of the chord on the first beat, mostly below C3. Simple rhythms that lock with the kick work best; add the fifth or an octave jump for movement. A slash chord in the chord track (C/E) tells the critic an inversion is meant.
 - **Harmony** holds chord tones in the middle register (C3–C5). Long notes for pads; for chiptune, fast arpeggios of the chord instead (sixteenths, or the `chip-arp` instrument).
@@ -164,7 +164,7 @@ The score image is a piano roll of up to 16 bars: one colour per track, bar numb
 4. **Structure and loop** – sections and `energyDb` follow the planned energy; no silent bars; the loop seam is clean and the last bar leads back.
 5. **Mix and level** – track balance by role, audibility of the melody, bands not crowded, sharpness not harsh, LUFS near the project target, limiter reduction small.
 6. **Fit** – matches the project's direction, track limit and allowed waveforms.
-7. **Edit fidelity** – for an edit, `changedBars` and `delta` show the requested change and nothing else.
+7. **Edit fidelity** – for an edit, `changedBars` (top level of the `inspect_asset` result with `compareTo`; note changes only) and `analysis.delta` (levels and every other headline number, including mix changes) show the requested change and nothing else.
 8. **Listening notes** – every open note of the user is dealt with and resolved.
 
 ## Adaptive music

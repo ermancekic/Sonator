@@ -519,6 +519,8 @@ export function applyMusicOperation(doc: MusicDocument, operation: Operation, co
       const track = requireTrack(doc, operation.trackId);
       requireValue(AUTOMATION_RANGES[operation.param] !== undefined, 'INVALID_AUTOMATION', 'param is volume, pan, cutoff, pitch, reverb or delay.');
       const lanes = (track.automation ?? []).filter(lane => lane.param !== operation.param);
+      // clear removes the lane; with points as well it is unclear which one is meant, so neither happens silently.
+      requireValue(!(operation.clear && operation.points !== undefined), 'INVALID_INPUT', 'set_automation takes points or clear: true, not both. To replace a lane, just send the new points.');
       if (!operation.clear) {
         requireValue(operation.points !== undefined, 'INVALID_INPUT', 'set_automation needs points, or clear: true to remove the lane.');
         const previous = track.automation?.find(lane => lane.param === operation.param);

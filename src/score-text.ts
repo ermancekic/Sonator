@@ -3,8 +3,8 @@
 // are edited with read_notes and write_notes.
 import { formatDrums, formatLines } from './notation.js';
 import { chordTimeline, flattenTrack, ticksPerBar } from './timeline.js';
-import { usesFlats } from './theory.js';
-import type { MusicDocument } from './types.js';
+import { noteName, usesFlats } from './theory.js';
+import { PPQ, type MusicDocument, type Note } from './types.js';
 
 export const MAX_SCORE_BARS = 32;
 
@@ -14,6 +14,8 @@ export interface ScoreRow {
   chord: { planned?: string; heard?: string };
   /** Pitched tracks: one line per voice joined by " / "; drum tracks: the lanes that play, as cells. */
   tracks: Record<string, string | Record<string, string>>;
+  /** Notes between the grid steps (strums, played timing), which the notation cannot show: name@beat per track. */
+  offGrid?: Record<string, string>;
 }
 export interface ScoreText {
   bars: { from: number; to: number };
@@ -38,6 +40,18 @@ export function readScore(doc: MusicDocument, range: { from?: number; to?: numbe
     return { bar, ...(section ? { section } : {}), chord: { ...(planned ? { planned } : {}), ...(heard[bar - 1] ? { heard: heard[bar - 1] } : {}) }, tracks: {} };
   });
   const grid: Record<string, number> = {};
+  const beatTicks = PPQ * 4 / doc.timeSignature[1];
+  /** Lists notes the notation leaves out in their bars' rows, so no note goes missing without a trace. */
+  const markOffGrid = (trackId: string, notes: Note[], name: (pitch: number) => string) => {
+    for (const note of notes) {
+      const index = Math.floor(note.start / barTicks);
+      if (index < 0 || index >= count) continue;
+      const beat = Math.round(((note.start % barTicks) / beatTicks + 1) * 100) / 100;
+      const row = rows[index];
+      const text = `${name(note.pitch)}@${beat}`;
+      row.offGrid = { ...row.offGrid, [trackId]: row.offGrid?.[trackId] ? `${row.offGrid[trackId]} ${text}` : text };
+    }
+  };
   for (const track of doc.tracks) {
     if (track.muted) continue;
     const notes = flattenTrack(doc, track, spans)
@@ -45,8 +59,10 @@ export function readScore(doc: MusicDocument, range: { from?: number; to?: numbe
       .map(({ bar: _bar, patternId: _pattern, ...note }) => ({ ...note, start: note.start - offset }));
     if (!notes.length) continue;
     if (track.kind === 'drums') {
-      const written = formatDrums(notes, new Map(track.kit.lanes.map(lane => [lane.midi, lane.id])), { bars: count, timeSignature: doc.timeSignature });
+      const laneOf = new Map(track.kit.lanes.map(lane => [lane.midi, lane.id]));
+      const written = formatDrums(notes, laneOf, { bars: count, timeSignature: doc.timeSignature });
       grid[track.id] = written.grid;
+      markOffGrid(track.id, written.offGrid, pitch => laneOf.get(pitch) ?? noteName(pitch, flats));
       for (const [lane, cells] of Object.entries(written.lanes)) {
         cells.split('|').forEach((segment, index) => {
           if (!/[xXofr]/.test(segment)) return;
@@ -58,6 +74,7 @@ export function readScore(doc: MusicDocument, range: { from?: number; to?: numbe
     }
     const written = formatLines(notes, { bars: count, timeSignature: doc.timeSignature, flats });
     grid[track.id] = written.grid;
+    markOffGrid(track.id, written.offGrid, pitch => noteName(pitch, flats));
     const voices = written.lines.map(line => line.split(' | '));
     for (let index = 0; index < count; index++) {
       const parts = voices.map(bars => bars[index]).filter(part => part && !/^r:\d+$/.test(part));

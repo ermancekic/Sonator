@@ -50,7 +50,7 @@ The speech-bubble tab of the inspector collects what you hear and want changed. 
 | MIDI (music) | `name.mid`: notes, tempo, time signature, key | – |
 | Sonator document | `name.sonator.json` with its history | – |
 
-Loop shapes for songs: *whole song* with its ring-out, *seamless loop* (the ring-out is folded into the start so the file repeats without a gap in any engine) and *loop region* (cut exactly). *Metadata* adds `name.meta.json` with tempo, beats, loop points in samples and seconds, sections and import hints for Godot, GameMaker and RPG Maker. Adaptive exports and metadata are written to a folder (the export folder unless you name one); the window lists the files.
+Loop shapes for songs: *whole song* with its ring-out, *seamless loop* (the ring-out is folded into the start so the file repeats without a gap in any engine) and *loop region* (cut exactly). *Metadata* adds `name.meta.json` with tempo, beats, loop points in samples and seconds, sections and import hints for Godot, GameMaker and RPG Maker; for a loop export its bars and times count from the loop start. Adaptive exports and metadata are written to a folder (the export folder unless you name one); the window lists the files.
 
 The Godot script sets BPM, beat counts and loops in the import settings of the Ogg files and builds an `AudioStreamInteractive` for the sections and an `AudioStreamSynchronized` for the layers: copy the folder into the project, let Godot import it, then run the script with *File → Run*.
 

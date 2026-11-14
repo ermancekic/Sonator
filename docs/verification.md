@@ -1,5 +1,23 @@
 # Verification
 
+## 2026-11-15: quality test with two composing agents
+
+**Automated:** `npm run typecheck` and `npm run build` pass; `npm test` passes 359 tests in 26 files.
+
+**Quality test:** two agents composed the two briefs of the earlier model comparison again with the new tools: *Wolkenpass* (overworld theme, D mixolydian, 48 bars, chiptune-16bit) and *Laternencafé* (hub theme, F major, 32 bars, lofi). All eight songs were analysed with the current analysis:
+
+| | Batches | Critic findings | Melody audible | LUFS from target | Planned chords missed |
+|---|---|---|---|---|---|
+| Six earlier songs (three models) | 5–19 | 1–3 | 56–95 % | within 0.2 dB | not planned |
+| Wolkenpass, new | 11 | 0 | 96 % | +0.1 dB | 0 |
+| Laternencafé, new | 14 | 0 | 96 % | 0.0 dB | 0 |
+
+No clashes in any song; two earlier songs carried a `TRACK_HARSH` warning, the new ones none. The range from the quietest to the loudest bar is wider in the new songs (13–14 dB against 7–13 dB), and their section levels follow the planned energies (no `PLAN_ENERGY` warning); the earlier songs had no plan to check against.
+
+**Fixed from the agents' reports:** a seventh the reference chord takes from the key followed the key under borrowed chords (A instead of Ab under Bbm7 in F major); `set_automation` accepted `clear` together with `points` and dropped the points; `balance_mix` measured each track over the whole song instead of the bars it plays; `normalize_loudness` committed revisions that changed nothing; `read_score` dropped strummed notes without a trace; held notes were missing from `activeBars` and the overview; `meta.json` of a loop export counted bars from the song start; a bass walking inside a chord split its bar into two chord names; overview labels were dropped or crossed by bar lines. Missing descriptions (drive raises the level, kit lanes, `set_plan` keeps fields left out, where `changedBars` and `delta` are, follow range, `arrange` `clips`, correction rounds) are added.
+
+**Not verified:** how the songs sound; nobody has listened to them yet. The earlier songs were made before the critic and the plan check existed, while the new agents could fix what these report, so the table shows that the tools work as a feedback loop, not that the music sounds better. Chromatic notes in read-outs are still spelled with the key's accidentals (F# appears as Gb in F major).
+
 ## 2026-11-14: chord track, critic, production tools, adaptive export, listening notes
 
 **Automated:** `npm run typecheck` and `npm run build` pass; `npm test` passes 356 tests in 26 files (new: composition, features, search, io, ears, content, idioms and four editor-helper files).

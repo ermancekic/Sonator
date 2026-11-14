@@ -26,7 +26,9 @@ import type {
 } from './types.js';
 
 export interface Rendered { left: Float32Array; right: Float32Array; sampleRate: number; report: AnalysisReport; flagged: number[] }
-export interface ExportFile { name: string; mime: string; bytes: Buffer; format: string }
+/** Length and loop points of an exported audio file, so a caller need not parse headers to check them. */
+export interface ExportAudioInfo { seconds: number; frames: number; sampleRate: number; loop?: { startSample: number; lengthSamples: number; startSeconds: number; endSeconds: number } }
+export interface ExportFile { name: string; mime: string; bytes: Buffer; format: string; audio?: ExportAudioInfo }
 export const EXPORT_FORMATS = ['wav', 'ogg', 'json', 'midi', 'stems', 'adaptive'] as const;
 export interface ExportOptions {
   format: (typeof EXPORT_FORMATS)[number];
@@ -88,6 +90,27 @@ function missingSamples(document: AudioDocument, samples: Map<string, SampleData
     }
   }
   return issues;
+}
+
+/**
+ * RMS in dB of a track's own render over the bars it plays in: the level a listener hears while the part sounds. A part
+ * that plays in a few bars only would read far too quiet over the whole song.
+ */
+function activeRmsDb(document: MusicDocument, trackId: string, left: Float32Array, right: Float32Array, rate: number): number {
+  const track = document.tracks.find(entry => entry.id === trackId);
+  if (!track) return -200;
+  const barTicks = ticksPerBar(document), barFrames = songBarSeconds(document) * rate;
+  const bars = new Set<number>();
+  for (const note of flattenTrack(document, track)) {
+    const first = Math.floor(note.start / barTicks), last = Math.floor((note.start + Math.max(1, note.length) - 1) / barTicks);
+    for (let bar = first; bar <= last && bar < document.bars; bar++) bars.add(bar);
+  }
+  let sum = 0, count = 0;
+  for (const bar of bars) {
+    const from = Math.round(bar * barFrames), to = Math.min(left.length, Math.round((bar + 1) * barFrames));
+    for (let i = from; i < to; i++) { sum += (left[i] * left[i] + right[i] * right[i]) * 0.5; count++; }
+  }
+  return count ? round(Math.max(-200, 20 * Math.log10(Math.max(1e-10, Math.sqrt(sum / count)))), 1) : -200;
 }
 
 /** The numbers an agent compares between two revisions. */
@@ -196,7 +219,7 @@ export class Studio {
         const stem = await this.drain(createSongRenderer(document, rate, { only: [track.id], samples: samples.data }));
         const matrix = bandMatrix(stem.left, stem.right, rate);
         matrices.push({ id: track.id, matrix });
-        stems.push({ id: track.id, ...stemStats(stem.left, stem.right, rate), sharpness: sharpness(matrix) });
+        stems.push({ id: track.id, ...stemStats(stem.left, stem.right, rate), activeRmsDb: activeRmsDb(document, track.id, stem.left, stem.right, rate), sharpness: sharpness(matrix) });
       }
       const song = analyzeSong(document, { left, right, sampleRate: rate }, stems, {
         seam: document.loop ? await this.seamAudio(document, rate, samples.data) : undefined,
@@ -263,9 +286,14 @@ export class Studio {
 
   private overviewImage(document: MusicDocument, report: AnalysisReport, title: string, flagged: number[]) {
     const tracks = document.tracks.filter(track => !track.muted).map(track => {
-      const notes = new Array<number>(document.bars).fill(0);
-      for (const note of flattenTrack(document, track)) if (note.bar <= document.bars) notes[note.bar - 1]++;
-      return { id: track.id, notes, pitched: track.kind === 'synth' && hasPitch(track.patch) };
+      const notes = new Array<number>(document.bars).fill(0), sounding = new Array<boolean>(document.bars).fill(false);
+      const barTicks = ticksPerBar(document);
+      for (const note of flattenTrack(document, track)) {
+        if (note.bar <= document.bars) notes[note.bar - 1]++;
+        const last = Math.min(document.bars, Math.floor((note.start + Math.max(1, note.length) - 1) / barTicks) + 1);
+        for (let bar = note.bar; bar <= last; bar++) sounding[bar - 1] = true;
+      }
+      return { id: track.id, notes, sounding, pitched: track.kind === 'synth' && hasPitch(track.patch) };
     });
     return plotOverview({
       title, bars: document.bars, tracks, sections: document.plan?.sections ?? [], chords: report.music?.chords ?? [],
@@ -396,8 +424,8 @@ export class Studio {
     for (const track of document.tracks) {
       if (track.muted || !track.clips.length) continue;
       const stem = await this.drain(createSongRenderer(document, rate, { only: [track.id], samples }));
-      const stats = stemStats(stem.left, stem.right, rate);
-      if (stats.rmsDb > -90) levels.set(track.id, stats.rmsDb);
+      const level = activeRmsDb(document, track.id, stem.left, stem.right, rate);
+      if (level > -90) levels.set(track.id, level);
     }
     return levels;
   }
@@ -409,7 +437,7 @@ export class Studio {
     const roles = this.roles(document);
     const levels = candidate
       ? await this.stemLevels(asset.projectId, candidate)
-      : new Map(report.music.tracks.filter(track => track.notes > 0 && track.rmsDb > -90).map(track => [track.id, track.rmsDb]));
+      : new Map(report.music.tracks.filter(track => track.notes > 0 && (track.activeRmsDb ?? track.rmsDb) > -90).map(track => [track.id, track.activeRmsDb ?? track.rmsDb]));
     const ref = reference ?? [...roles].find(([id, role]) => role === 'melody' && levels.has(id))?.[0] ?? [...levels].sort((a, b) => b[1] - a[1])[0]?.[0];
     if (!ref || !levels.has(ref)) throw new AppError('NOTHING_TO_BALANCE', 'No audible track to balance against.');
     const base = levels.get(ref)! - (targets[ref] ?? ROLE_BALANCE[roles.get(ref) ?? 'melody']);
@@ -464,14 +492,18 @@ export class Studio {
     }
     const stem = base ?? (safeName(asset.name) || 'asset');
     type Audio = { left: Float32Array; right: Float32Array; loop?: { start: number; end: number } };
+    const info = (audio: Audio, rate: number): ExportAudioInfo => ({
+      seconds: round(audio.left.length / rate, 3), frames: audio.left.length, sampleRate: rate,
+      ...(audio.loop ? { loop: { startSample: audio.loop.start, lengthSamples: audio.loop.end - audio.loop.start, startSeconds: round(audio.loop.start / rate, 3), endSeconds: round(audio.loop.end / rate, 3) } } : {}),
+    });
     const wav = (name: string, audio: Audio, rate: number): ExportFile =>
-      ({ name, mime: 'audio/wav', format: options.format, bytes: Buffer.from(encodeWav(audio.left, audio.right, rate, { bitDepth: options.bitDepth, channels: options.channels, loop: audio.loop })) });
+      ({ name, mime: 'audio/wav', format: options.format, bytes: Buffer.from(encodeWav(audio.left, audio.right, rate, { bitDepth: options.bitDepth, channels: options.channels, loop: audio.loop })), audio: info(audio, rate) });
     // A WAV, or the same audio as Ogg Vorbis with its loop points as LOOPSTART and LOOPLENGTH comments.
     const audioFile = async (name: string, audio: Audio, rate: number, kind: 'wav' | 'ogg' = options.format === 'ogg' ? 'ogg' : 'wav'): Promise<ExportFile> => {
       if (kind === 'wav') return wav(`${name}.wav`, audio, rate);
       const comments: Record<string, string> = { TITLE: asset.name };
       if (audio.loop) { comments.LOOPSTART = String(audio.loop.start); comments.LOOPLENGTH = String(audio.loop.end - audio.loop.start); }
-      return { name: `${name}.ogg`, mime: 'audio/ogg', format: options.format, bytes: Buffer.from(await encodeOgg(audio.left, audio.right, rate, { quality: options.quality, channels: options.channels, comments })) };
+      return { name: `${name}.ogg`, mime: 'audio/ogg', format: options.format, bytes: Buffer.from(await encodeOgg(audio.left, audio.right, rate, { quality: options.quality, channels: options.channels, comments })), audio: info(audio, rate) };
     };
     if (options.format === 'json') {
       return { asset, revision, files: [{ name: `${stem}.sonator.json`, mime: 'application/json', format: 'json', bytes: Buffer.from(JSON.stringify(this.store.exportAsset(assetId), null, 2)) }] };
@@ -502,12 +534,17 @@ export class Studio {
       main = await this.songAudio(asset.projectId, document, rate, options.loop);
       files.push(await audioFile(stem, main, rate));
     }
-    if (options.metadata) files.push(this.metadataFile(asset, revision, document, stem, rate, main));
+    // A cut or wrapped loop holds only the loop region, so its bars and section times count from the region's start.
+    const covered = options.loop === 'cut' || options.loop === 'wrap' ? (document.loop ?? { from: 1, to: document.bars }) : { from: 1, to: document.bars };
+    if (options.metadata) files.push(this.metadataFile(asset, revision, document, stem, rate, main, covered));
     return { asset, revision, files };
   }
 
-  /** name.meta.json: tempo, beats, loop points in samples and seconds, sections, and what engines want at import. */
-  private metadataFile(asset: Asset, revision: Revision, document: MusicDocument, stem: string, rate: number, audio: { left: Float32Array; loop?: { start: number; end: number } }): ExportFile {
+  /**
+   * name.meta.json: tempo, beats, loop points in samples and seconds, sections, and what engines want at import. covered:
+   * the song bars the file holds; seconds count from the file's start, section bars stay song bars.
+   */
+  private metadataFile(asset: Asset, revision: Revision, document: MusicDocument, stem: string, rate: number, audio: { left: Float32Array; loop?: { start: number; end: number } }, covered: { from: number; to: number }): ExportFile {
     const beatsPerBar = document.timeSignature[0];
     const barSeconds = songBarSeconds(document);
     const frames = audio.left.length;
@@ -515,9 +552,13 @@ export class Studio {
     const loop = audio.loop ? { startSample: audio.loop.start, lengthSamples: audio.loop.end - audio.loop.start, startSeconds: round(audio.loop.start / rate, 6), endSeconds: round(audio.loop.end / rate, 6) } : null;
     const meta = {
       kind: 'sonator-audio-meta', version: 1, asset: { id: asset.id, name: asset.name, revisionId: revision.id },
-      sampleRate: rate, frames, seconds: round(frames / rate, 6), bpm: document.bpm, timeSignature: document.timeSignature, beatsPerBar, bars: document.bars, beatCount,
+      sampleRate: rate, frames, seconds: round(frames / rate, 6), bpm: document.bpm, timeSignature: document.timeSignature, beatsPerBar,
+      bars: covered.to - covered.from + 1, songBars: { from: covered.from, to: covered.to, total: document.bars }, beatCount,
       key: `${document.key.tonic} ${document.key.scale}`, loop,
-      sections: (document.plan?.sections ?? []).map(section => ({ ...section, startSeconds: round((section.from - 1) * barSeconds, 6), endSeconds: round(section.to * barSeconds, 6) })),
+      sections: (document.plan?.sections ?? []).filter(section => section.to >= covered.from && section.from <= covered.to).map(section => {
+        const from = Math.max(section.from, covered.from), to = Math.min(section.to, covered.to);
+        return { ...section, from, to, startSeconds: round((from - covered.from) * barSeconds, 6), endSeconds: round((to - covered.from + 1) * barSeconds, 6) };
+      }),
       engines: {
         godot: { loop: !!loop, loop_offset: loop ? loop.startSeconds : 0, bpm: document.bpm, beat_count: beatCount, bar_beats: beatsPerBar },
         gamemaker: loop ? { audio_sound_loop_start: loop.startSeconds, audio_sound_loop_end: loop.endSeconds } : null,

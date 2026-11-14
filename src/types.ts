@@ -404,6 +404,8 @@ export interface TrackStats {
   unpitched?: boolean;
   density: number; maxPolyphony: number;
   peakDb: number; rmsDb: number; centroidHz: number; bandsDb: number[]; activeBars: string;
+  /** RMS over the bars the track plays in: the level while it sounds; rmsDb averages the whole song. Balance with this. */
+  activeRmsDb?: number;
   /** Sharpness of the track on its own in acum. */
   sharpness?: number | null;
 }

@@ -36,7 +36,7 @@ import { resolveShortcut } from './view-helpers';
 type Dialog = 'projects' | 'project' | 'asset' | 'variant' | 'delete-asset' | 'delete-project' | 'shortcuts' | 'mcp' | 'export' | 'settings'
   | 'about' | 'profile' | 'sample-import' | 'samples' | null;
 /** What POST /api/assets/:id/normalize and /balance report about the level they set. */
-interface LevelResult { revisionId: string; level: { gain: number; before: number | null; after: number | null; target: number; unit: string } }
+interface LevelResult { revisionId: string; changed?: boolean; level: { gain: number; before: number | null; after: number | null; target: number; unit: string } }
 /** Dialogs that only show or change interface state, so they stay available while a request runs. */
 const PASSIVE_DIALOGS: Dialog[] = ['shortcuts', 'mcp', 'projects', 'settings', 'about'];
 /** Dialogs about the open asset or project; they close when it goes away. */
@@ -510,7 +510,12 @@ export default function App() {
     setBusy(true);
     setError('');
     try {
-      const { level } = await api<LevelResult>(`/assets/${before.asset.id}/${action}`, { expectedRevision: before.asset.headRevisionId, requestId: requestId() });
+      const { level, changed } = await api<LevelResult>(`/assets/${before.asset.id}/${action}`, { expectedRevision: before.asset.headRevisionId, requestId: requestId() });
+      // Already on target: the server made no revision, so there is nothing to load or undo.
+      if (changed === false) {
+        if (assetLoad === assetLoadId.current) flash(t('Der Pegel stimmt schon ({after} {unit}), nichts geändert.', { after: level.after ?? '–', unit: level.unit }));
+        return assetLoad === assetLoadId.current;
+      }
       // The reply is compact; the new head comes with its document.
       const next = await api<AssetDetail>(`/assets/${before.asset.id}`);
       if (assetLoad !== assetLoadId.current) return false;

@@ -327,15 +327,32 @@ export function voiceChord(chord: ParsedChord, previous: number[] | null, option
   return best;
 }
 
+/**
+ * The scale a chord takes its added tones (7th, 9th, 11th, 13th) from, as pitch classes: the key's own when all its
+ * tones are in it, else the related scale it is borrowed from (the parallel minor for bVI or a minor iv in a major key,
+ * harmonic minor or the parallel major for the major V of a minor key). null when none holds it (secondary dominants).
+ */
+function chordScale(chord: ParsedChord, key: SongKey): number[] | null {
+  const tonic = pitchClass(key.tonic) ?? 0;
+  const own = heptatonic(key.scale);
+  const candidates = own[2] === 3 ? [own, SCALES['harmonic-minor'], SCALES.major] : [own, SCALES.minor];
+  const tones = [0, chord.third, chord.fifth, chord.seventh].filter((tone): tone is number => tone !== null).map(tone => (chord.root + tone) % 12);
+  for (const scale of candidates) {
+    const steps = scale.map(step => (tonic + step) % 12);
+    if (tones.every(pc => steps.includes(pc))) return steps;
+  }
+  return null;
+}
+
 /** The interval above the root of a chord-tone number: 1 root, 3 third, 5 fifth, 7 seventh, 2/4/6 the scale steps between, 8 and up an octave higher. */
 function chordDegreeInterval(chord: ParsedChord, degree: number, key: SongKey): number {
   const octaves = Math.floor((degree - 1) / 7), base = ((degree - 1) % 7) + 1;
-  const tonic = pitchClass(key.tonic) ?? 0;
-  const steps = heptatonic(key.scale).map(step => (tonic + step) % 12);
-  const index = steps.indexOf(chord.root);
-  // A diatonic interval above the root: by scale steps when the root is in the key, else from the chord's own shape.
+  const steps = chordScale(chord, key);
+  const index = steps ? steps.indexOf(chord.root) : -1;
+  // A diatonic interval above the root: by steps of the chord's scale, else from the chord's own shape. So the seventh
+  // of a minor iv in a major key is minor (Ab over Bbm in F major), not the key's A.
   const diatonic = (stepCount: number, fallback: number) => {
-    if (index < 0) return fallback;
+    if (!steps || index < 0) return fallback;
     return ((steps[(index + stepCount) % 7] - chord.root) % 12 + 12) % 12;
   };
   let interval: number;
@@ -413,6 +430,9 @@ export function followPitch(pitch: number, from: ParsedChord, to: ParsedChord, m
       const match = to.extensions.find(other => Math.abs(other - extension) <= 2);
       return match !== undefined ? match - 12 : chordDegreeInterval(to, extension === 17 ? 4 : extension === 21 ? 6 : 2, key);
     }
+    // A tone the reference does not name but its scale adds (E over a plain F in F major is its seventh, G its ninth):
+    // the same degree of the new chord, so a seventh stays the seventh (Ab under Bbm7, not the key's A).
+    for (const degree of [7, 2, 4, 6]) if (chordDegreeInterval(from, degree, key) === tone) return chordDegreeInterval(to, degree, key);
     return null;
   };
   const direct = mapTone(interval);
