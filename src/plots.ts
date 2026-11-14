@@ -266,6 +266,8 @@ export interface ScorePlot {
   scale?: Set<number>;
   /** Looped bar range, marked on the ruler. */
   loop?: { from: number; to: number } | null;
+  /** Bars whose sounding chord departs from the planned one; their chord names turn red. */
+  flagged?: Set<number>;
   noteLabel(pitch: number): string;
 }
 
@@ -320,7 +322,7 @@ export function plotScore(input: ScorePlot): Canvas {
     drawText(canvas, x + 4, rulerY + 2, `${number}`, looped ? COLORS.amber : COLORS.muted);
     const chord = input.chords[number - 1] ?? '';
     const room = Math.floor((plotW / bars - 8) / 6);
-    drawText(canvas, x + 4, rulerY + 16, chord.slice(0, Math.max(1, room)), COLORS.text);
+    drawText(canvas, x + 4, rulerY + 16, chord.slice(0, Math.max(1, room)), input.flagged?.has(number) ? COLORS.red : COLORS.text);
   }
   if (input.loop) {
     const a = Math.max(input.loop.from, input.from), b = Math.min(input.loop.to, input.to);
@@ -376,6 +378,74 @@ export function plotScore(input: ScorePlot): Canvas {
     drawText(canvas, cursor + 14, legendY, label, COLORS.text);
     cursor += textWidth(label) + 30;
   });
+  return canvas;
+}
+
+export interface OverviewPlot {
+  title: string;
+  bars: number;
+  /** Per track and bar (index 0 = bar 1): how many notes start there, and whether the track is pitched. */
+  tracks: { id: string; notes: number[]; pitched: boolean }[];
+  sections: { name: string; from: number; to: number; energy?: number }[];
+  /** Chord names per bar as heard, and the bars that depart from the plan. */
+  chords: string[];
+  flagged: Set<number>;
+  energyDb: number[];
+  loop?: { from: number; to: number } | null;
+}
+
+/**
+ * The whole song at a glance, for songs longer than one score image: sections, where each track plays and how busy it
+ * is, heard chords (red where they depart from the plan) and the level of every bar.
+ */
+export function plotOverview(input: OverviewPlot): Canvas {
+  const width = 1000, plotX = 92, plotW = width - plotX - 16;
+  const rowH = 14, sectionY = 30, chordY = sectionY + 18, gridY = chordY + 16;
+  const gridH = input.tracks.length * rowH, energyY = gridY + gridH + 14, energyH = 40;
+  const height = energyY + energyH + 26;
+  const canvas = createCanvas(width, height);
+  drawText(canvas, 12, 10, input.title.slice(0, 160).toUpperCase(), COLORS.text);
+  const barW = plotW / input.bars;
+  const xOf = (bar: number) => plotX + (bar - 1) * barW;
+  // Sections as labelled bands; their planned energy as a small number.
+  input.sections.forEach((section, index) => {
+    const x0 = xOf(section.from), x1 = xOf(section.to + 1);
+    fillRect(canvas, x0 + 1, sectionY, x1 - x0 - 2, 14, index % 2 ? COLORS.grid : COLORS.gridStrong);
+    const label = `${section.name}${section.energy ? ` ${section.energy}` : ''}`.toUpperCase();
+    if (textWidth(label) < x1 - x0 - 6) drawText(canvas, x0 + 4, sectionY + 4, label, COLORS.text);
+  });
+  if (input.loop) fillRect(canvas, xOf(input.loop.from), sectionY - 4, xOf(input.loop.to + 1) - xOf(input.loop.from), 2, COLORS.amber);
+  const step = barW >= 30 ? 1 : barW >= 15 ? 2 : barW >= 8 ? 4 : 8;
+  for (let bar = 1; bar <= input.bars; bar++) {
+    const x = Math.round(xOf(bar));
+    fillRect(canvas, x, chordY, 1, gridH + (gridY - chordY), (bar - 1) % 4 === 0 ? COLORS.gridStrong : COLORS.grid);
+    if ((bar - 1) % step === 0) {
+      const chord = input.chords[bar - 1] ?? '';
+      const room = Math.max(1, Math.floor((barW * step - 6) / 6));
+      drawText(canvas, x + 3, chordY + 2, chord.split(' ')[0].slice(0, room), input.flagged.has(bar) ? COLORS.red : COLORS.muted);
+    }
+  }
+  const most = Math.max(1, ...input.tracks.flatMap(track => track.notes));
+  input.tracks.forEach((track, row) => {
+    const y = gridY + row * rowH;
+    const label = track.id.slice(0, 13).toUpperCase();
+    drawText(canvas, plotX - 8 - textWidth(label), y + 3, label, COLORS.muted);
+    const color = TRACK_COLORS[row % TRACK_COLORS.length];
+    for (let bar = 1; bar <= input.bars; bar++) {
+      const count = track.notes[bar - 1] ?? 0;
+      if (!count) continue;
+      fillRect(canvas, xOf(bar) + 1, y + 2, Math.max(1, barW - 2), rowH - 4, color, 0.25 + 0.75 * Math.min(1, count / most));
+    }
+  });
+  strokeRect(canvas, plotX - 1, gridY - 1, plotW + 2, gridH + 2, COLORS.gridStrong);
+  fillRect(canvas, plotX, energyY, plotW, energyH, COLORS.panel);
+  for (let bar = 1; bar <= input.bars; bar++) {
+    const db = input.energyDb[bar - 1] ?? -200;
+    const level = Math.min(1, Math.max(0, (db + 60) / 60));
+    fillRect(canvas, xOf(bar) + 1, energyY + energyH - Math.round(level * energyH), Math.max(1, barW - 2), Math.round(level * energyH), COLORS.green, 0.75);
+  }
+  strokeRect(canvas, plotX - 1, energyY - 1, plotW + 2, energyH + 2, COLORS.gridStrong);
+  drawText(canvas, plotX, energyY + energyH + 5, `BARS 1-${input.bars}  RMS LEVEL PER BAR (-60 TO 0 DB)  BRIGHTER = MORE NOTES`, COLORS.muted);
   return canvas;
 }
 

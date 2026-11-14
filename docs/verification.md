@@ -1,5 +1,28 @@
 # Verification
 
+## 2026-11-14: chord track, critic, production tools, adaptive export, listening notes
+
+**Automated:** `npm run typecheck` and `npm run build` pass; `npm test` passes 356 tests in 26 files (new: composition, features, search, io, ears, content, idioms and four editor-helper files).
+
+**Through the real MCP endpoint:** a scripted Streamable-HTTP client composed a 32-bar overworld theme against a running service with a temporary data folder, in about 15 seconds:
+
+- the song was built with `set_plan` (sections with energy, roles with registers) and `set_chords` with Roman numerals, a bass and an arpeggio written once as chord tones that follow the chord track, a melody with a glide, vibrato and a transposed clip, drums with a roll fill, `apply_mix_preset` chiptune, `inspect_asset`, `read_score` and an adaptive export (8 files);
+- it found four faults that are fixed: `bVII` in D mixolydian resolved to B instead of C (accidentals now count against the major scale unless the key already alters the step, and named Roman numerals read back to the same root); the critic flagged the ostinato of bass and arpeggio as monotonous (now only melody, counter-melody and long comping); the plain chip square lead counted as harsh (threshold now above white noise); a downbeat at the seam nearly counted as a click (the seam step is now compared with the largest step around it);
+- after the fixes the planned chords equal what sounds, the critic names melody notes off the chord on strong beats and the registers the plan sets, the score image marks departures in red and the overview shows sections, track activity and levels.
+
+**Existing sounds unchanged:** all 16 assets of a copy of the database were rendered with the previous renderer (from git) and the new one. The nine sound effects are identical sample for sample; the seven songs differ by at most 1.8·10⁻⁷ (error about −144 dB), the rounding of the new track buses.
+
+**CLAP:** the real model (8-bit weights, 155.5 MB, first load 39 s, then 1.8 s) ranked a falling square sweep (0.554) above white noise (0.198) and a low sine (0.138) for "a laser shot". The `sfx_search` tool itself is tested with a stand-in model.
+
+**Editor:** driven in headless Chrome against a throwaway service: listening notes, sample import and playback, MIDI import, adaptive and metadata exports, chord and section rows, follow modes, inserts, automation, intensity, loudness and balance buttons, critique list; English and German; no console errors.
+
+**Not verified:**
+
+- How anything sounds. The new generators, kits, instruments and idioms are judged by measurements only.
+- The Godot script in Godot, the Ogg loop comments in RPG Maker, and the adaptive bundle in any engine.
+- `listen` against a real Gemini or Qwen-Omni endpoint (tested with mocked requests only).
+- A session with a real Codex, Claude Code or Antigravity client; only scripted clients talked to the endpoint.
+
 ## 2026-11-14: noise tracks, richer chords, inspect note
 
 **Automated:** `npm run typecheck` and `npm run build` pass; `npm test` passes 193 tests in 15 files.

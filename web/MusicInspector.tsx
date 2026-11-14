@@ -7,11 +7,13 @@ import { Icon, IconButton } from './icons';
 import { MASTER_LABELS, MASTER_SLIDERS, TRACK_SLIDERS, masterOperation, masterValue, slider, trackOperation, type MasterPath } from './mix-helpers';
 import { ParamSlider, PatchEditor } from './PatchEditor';
 import { player } from './player';
+import { chordsOperation, chordText, cleanChordText } from './song-helpers';
+import { AutomationLanes, InsertEffects, type Commit, type Preview } from './TrackProduction';
 import { useSongPlaying } from './use-playhead';
 import { formatPan } from './view-helpers';
 
-type Commit = (operations: Operation[], label: string) => void;
-type Preview = (operations: Operation[] | null) => void;
+/** The intensity layers of adaptive music. */
+const INTENSITIES = [1, 2, 3, 4];
 
 const TONICS = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'];
 const METERS: [number, number][] = [[4, 4], [3, 4], [2, 4], [5, 4], [6, 8], [7, 8], [12, 8]];
@@ -32,9 +34,10 @@ function NameField({ value, disabled, onCommit }: { value: string; disabled: boo
   </label>;
 }
 
-/** Name, instrument or kit of the selected track. */
-export function TrackProperties({ track, editable, instruments, kits, commit, preview, auditionLane, saveInstrument }: {
-  track: Track; editable: boolean; instruments: PresetInfo[] | undefined; kits: PresetInfo[] | undefined;
+/** Name, intensity, insert effects, automation and the instrument or kit of the selected track. */
+export function TrackProperties({ track, doc, editable, instruments, kits, samples, commit, preview, auditionLane, saveInstrument }: {
+  track: Track; doc: MusicDocument; editable: boolean; instruments: PresetInfo[] | undefined; kits: PresetInfo[] | undefined;
+  samples: { id: string; name: string }[];
   commit: Commit; preview: Preview; auditionLane(lane: DrumLane): void; saveInstrument(name: string, patch: Patch): Promise<boolean>;
 }) {
   const t = useT();
@@ -43,27 +46,37 @@ export function TrackProperties({ track, editable, instruments, kits, commit, pr
     preview(params ? [{ op: 'patch_params', trackId: track.id, ...(laneId ? { laneId } : {}), params }] : null);
   return <>
     <div className="param-group">
-      <NameField value={track.name} disabled={disabled} onCommit={name => commit([{ op: 'update_track', trackId: track.id, name }], t('Spur umbenannt'))}/>
+      <NameField value={track.name} disabled={disabled} onCommit={name => void commit([{ op: 'update_track', trackId: track.id, name }], t('Spur umbenannt'))}/>
       <label className="param-row inline-check" title={t('Eine gesperrte Spur kann nicht verändert werden.')}>
         <span>{t('Gesperrt')}</span>
         <input type="checkbox" role="switch" checked={track.locked} disabled={!editable}
-          onChange={event => commit([{ op: 'update_track', trackId: track.id, locked: event.target.checked }], event.target.checked ? t('Spur gesperrt') : t('Spur entsperrt'))}/>
+          onChange={event => void commit([{ op: 'update_track', trackId: track.id, locked: event.target.checked }], event.target.checked ? t('Spur gesperrt') : t('Spur entsperrt'))}/>
       </label>
       {track.kind === 'synth' && <ParamSlider spec={POLYPHONY} value={track.polyphony} label={t('Stimmen')} format={String} disabled={disabled}
-        onPreview={() => undefined} onCommit={values => commit([{ op: 'update_track', trackId: track.id, polyphony: values.polyphony as number }], t('Stimmenzahl geändert'))}/>}
+        onPreview={() => undefined} onCommit={values => void commit([{ op: 'update_track', trackId: track.id, polyphony: values.polyphony as number }], t('Stimmenzahl geändert'))}/>}
       {track.kind === 'drums' && <label className="param-row"><span>{t('Drum-Kit')}</span>
-        <select value="" disabled={disabled} onChange={event => { if (event.target.value) commit([{ op: 'set_instrument', trackId: track.id, kit: event.target.value }], t('Drum-Kit {name} geladen', { name: event.target.value })); }}>
+        <select value="" disabled={disabled} onChange={event => { if (event.target.value) void commit([{ op: 'set_instrument', trackId: track.id, kit: event.target.value }], t('Drum-Kit {name} geladen', { name: event.target.value })); }}>
           <option value="">{t('Kit laden …')}</option>
           {kits?.map(kit => <option key={kit.name} value={kit.name} title={kit.description}>{kit.name}</option>)}
         </select>
       </label>}
+      <label className="param-row" title={t('Adaptive Musik: die Intensitätsstufe, ab der die Spur klingt. Ohne Stufe gehört sie zu Stufe 1.')}>
+        <span>{t('Intensität')}</span>
+        <select value={track.intensity ?? ''} disabled={disabled}
+          onChange={event => void commit([{ op: 'update_track', trackId: track.id, intensity: event.target.value ? Number(event.target.value) : null }], t('Intensität geändert'))}>
+          <option value="">–</option>
+          {INTENSITIES.map(level => <option key={level} value={level}>{level}</option>)}
+        </select>
+      </label>
     </div>
+    <InsertEffects track={track} doc={doc} disabled={disabled} commit={commit} preview={preview}/>
+    <AutomationLanes track={track} bars={doc.bars} disabled={disabled} commit={commit}/>
     {track.kind === 'synth'
       ? <PatchEditor
-        patch={track.patch} disabled={disabled} presets={instruments} onSave={name => saveInstrument(name, track.patch)}
+        patch={track.patch} disabled={disabled} presets={instruments} samples={samples} onSave={name => saveInstrument(name, track.patch)}
         onPreview={patchPreview()}
-        onCommit={params => commit([{ op: 'patch_params', trackId: track.id, params }], t('Klang geändert'))}
-        onPreset={name => commit([{ op: 'set_instrument', trackId: track.id, preset: name }], t('Instrument {name} geladen', { name }))}
+        onCommit={params => void commit([{ op: 'patch_params', trackId: track.id, params }], t('Klang geändert'))}
+        onPreset={name => void commit([{ op: 'set_instrument', trackId: track.id, preset: name }], t('Instrument {name} geladen', { name }))}
       />
       : track.kit.lanes.map(lane => <details key={lane.id} className="compact-details param-group drum-lane">
         <summary>
@@ -71,13 +84,42 @@ export function TrackProperties({ track, editable, instruments, kits, commit, pr
           <IconButton icon="play" label={t('{name} anhören', { name: lane.name })} onClick={event => { event.preventDefault(); auditionLane(lane); }}/>
         </summary>
         <PatchEditor
-          patch={lane.patch} disabled={disabled} presets={instruments} open={['amp']} onSave={name => saveInstrument(name, lane.patch)}
+          patch={lane.patch} disabled={disabled} presets={instruments} samples={samples} open={['amp']} onSave={name => saveInstrument(name, lane.patch)}
           onPreview={patchPreview(lane.id)}
-          onCommit={params => commit([{ op: 'patch_params', trackId: track.id, laneId: lane.id, params }], t('Klang geändert'))}
-          onPreset={name => commit([{ op: 'set_instrument', trackId: track.id, laneId: lane.id, preset: name }], t('Instrument {name} geladen', { name }))}
+          onCommit={params => void commit([{ op: 'patch_params', trackId: track.id, laneId: lane.id, params }], t('Klang geändert'))}
+          onPreset={name => void commit([{ op: 'set_instrument', trackId: track.id, laneId: lane.id, preset: name }], t('Instrument {name} geladen', { name }))}
         />
       </details>)}
   </>;
+}
+
+/** The chord track as text, committed on Enter or blur; an empty field removes the chord track. */
+function ChordField({ doc, editable, commit }: { doc: MusicDocument; editable: boolean; commit: Commit }) {
+  const t = useT();
+  const [draft, setDraft] = useState<string | null>(null);
+  // Escape blurs the field too; the blur must then not save what Escape threw away.
+  const cancelled = useRef(false);
+  const text = chordText(doc);
+  const save = async () => {
+    if (cancelled.current) { cancelled.current = false; setDraft(null); return; }
+    if (draft === null) return;
+    if (cleanChordText(draft) === text) { setDraft(null); return; }
+    // A rejected progression stays in the field, so it can be corrected.
+    const saved = await commit([chordsOperation(draft)], cleanChordText(draft) ? t('Akkorde geändert') : t('Akkordspur entfernt'));
+    if (saved !== false) setDraft(null);
+  };
+  return <label className="param-row chords-row"
+    title={t('Ein Takt pro |; mehrere Akkorde teilen sich den Takt, _ hält, . ist kein Akkord. Stufen wie I, vi oder V7 gehen auch. Patterns mit „Folgt“ spielen mit.')}>
+    <span>{t('Akkorde')}</span>
+    <textarea
+      id="song-chords" rows={2} spellCheck={false} disabled={!editable} value={draft ?? text} placeholder="Am | F | C G | E7"
+      onChange={event => setDraft(event.target.value)} onBlur={() => void save()}
+      onKeyDown={event => {
+        if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.blur(); }
+        if (event.key === 'Escape') { cancelled.current = true; event.currentTarget.blur(); }
+      }}
+    />
+  </label>;
 }
 
 /** Tempo is in the transport; everything else that belongs to the whole song is here. */
@@ -116,6 +158,7 @@ export function SongSettings({ doc, editable, commit }: { doc: MusicDocument; ed
         {SCALE_NAMES.map(scale => <option key={scale} value={scale}>{scale}</option>)}
       </select>
     </label>
+    <ChordField doc={doc} editable={editable} commit={commit}/>
     <ParamSlider spec={{ ...SWING, description: t('Verzögert jede zweite Sechzehntel: ein lockerer, swingender Groove.') }} value={doc.swing} label={t('Swing')}
       format={value => `${Math.round(value * 100)} %`} disabled={!editable}
       onPreview={() => undefined} onCommit={values => setSong({ swing: values.swing as number }, t('Swing geändert'))}/>
@@ -160,14 +203,30 @@ function OutputMeter() {
 }
 
 /** Level, pan and sends of every track, and the master bus. */
-export function Mixer({ doc, editable, solo, commit, preview, onSolo }: {
-  doc: MusicDocument; editable: boolean; solo: ReadonlySet<string>; commit: Commit; preview: Preview; onSolo(track: Track): void;
+export function Mixer({ doc, editable, solo, loudness, commit, preview, onSolo, onLevels }: {
+  doc: MusicDocument; editable: boolean; solo: ReadonlySet<string>;
+  /** The project's loudness target in LUFS. */
+  loudness: number;
+  commit: Commit; preview: Preview; onSolo(track: Track): void;
+  /** Lets the server measure the song and set the master (normalize) or the track volumes and the master (balance). */
+  onLevels(action: 'normalize' | 'balance'): void;
 }) {
   const t = useT();
   const labels = { volume: t('Lautstärke'), pan: t('Panorama'), reverb: t('Hall'), delay: t('Echo') };
+  const audible = doc.tracks.some(track => !track.muted && track.clips.length);
   return <>
     <details className="compact-details param-group mixer" open>
       <summary>{t('Mixer')}</summary>
+      <div className="level-actions">
+        <button className="button small" disabled={!editable || !audible} onClick={() => onLevels('normalize')}
+          title={t('Misst den Song und stellt den Master so, dass er die Lautheit des Klangprofils ({target} LUFS) erreicht.', { target: loudness })}>
+          {t('Lautheit angleichen')}
+        </button>
+        <button className="button small" disabled={!editable || !audible} onClick={() => onLevels('balance')}
+          title={t('Stellt die Spuren nach ihren Rollen ein (Melodie, Bass und Schlagzeug vorn, Begleitung dahinter) und gleicht danach die Lautheit an.')}>
+          {t('Mix ausbalancieren')}
+        </button>
+      </div>
       {doc.tracks.map(track => <div key={track.id} className={`mixer-track${track.muted ? ' muted' : ''}`}>
         <div className="mixer-head">
           <Icon name={track.kind === 'drums' ? 'drum' : 'piano'} size={13}/>

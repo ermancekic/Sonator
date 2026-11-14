@@ -6,12 +6,16 @@ export type AssetKind = 'sfx' | 'music';
 // Synth voice
 // ---------------------------------------------------------------------------------------------------------------------
 
-export type Wave = 'sine' | 'triangle' | 'saw' | 'square' | 'noise' | 'pink' | 'lfsr';
+export type Wave = 'sine' | 'triangle' | 'saw' | 'square' | 'noise' | 'pink' | 'lfsr' | 'table' | 'sample';
 export type LfoShape = 'sine' | 'triangle' | 'square' | 'random';
 export type FilterType = 'off' | 'lp' | 'hp' | 'bp';
 
-/** One oscillator. level 0..1, semi in semitones, detune in cents, duty 0.05..0.95 (square only). */
-export interface Osc { wave: Wave; level: number; semi: number; detune: number; duty: number }
+/**
+ * One oscillator. level 0..1, semi in semitones, detune in cents, duty 0.05..0.95 (square only).
+ * table: a single-cycle waveform (-1..1, 2-64 steps) played by wave 'table'. sample: the ID of a project sample
+ * played by wave 'sample'; its root note sounds at the played pitch.
+ */
+export interface Osc { wave: Wave; level: number; semi: number; detune: number; duty: number; table: number[]; sample: string }
 /** Times in seconds, sustain as a level 0..1. */
 export interface Adsr { attack: number; decay: number; sustain: number; release: number }
 
@@ -25,15 +29,26 @@ export interface Patch {
   /** Phase modulation of osc1 by osc2 (index); 0 turns it off. */
   fm: number;
   amp: Adsr;
-  /** Pitch offset in semitones at note start that eases to 0 within time seconds. */
-  pitchEnv: { amount: number; time: number };
+  /**
+   * Pitch offset in semitones that moves from amount at note start to target within time seconds; curve shapes the
+   * move (2 eases out like the classic drop, 1 is a straight line, below 1 accelerates); repeat (Hz) restarts it.
+   */
+  pitchEnv: { amount: number; time: number; target: number; curve: number; repeat: number };
+  /** Portamento in seconds for notes marked as glides (~ in the notation). */
+  glide: number;
+  /**
+   * Tracker-style instrument macros stepped at rate Hz: volume levels 0..1, pitch offsets in semitones and pulse
+   * widths, each [] when unused. While the note is held the steps loop from index loop (-1 holds the last step);
+   * at the note's end they jump to index release (-1 keeps going).
+   */
+  seq: { volume: number[]; pitch: number[]; duty: number[]; rate: number; loop: number; release: number };
   /** One LFO with four destinations: pitch in semitones, amp 0..1, cutoff in semitones, duty 0..0.45. */
   lfo: { shape: LfoShape; rate: number; delay: number; pitch: number; amp: number; cutoff: number; duty: number };
   /** Chip arpeggio: semitone offsets stepped at rate Hz; [] turns it off; without loop the last step is held. */
   arp: { steps: number[]; rate: number; loop: boolean };
   filter: { type: FilterType; cutoff: number; resonance: number; envAmount: number; keyTrack: number; env: Adsr };
-  /** drive 0..1, bits 1..16 (16 = off), downsample 1..64 (1 = off), chorus 0..1. */
-  fx: { drive: number; bits: number; downsample: number; chorus: number };
+  /** drive 0..1, bits 1..16 (16 = off), downsample 1..64 (1 = off), chorus 0..1, phaser 0..1 at phaserRate Hz. */
+  fx: { drive: number; bits: number; downsample: number; chorus: number; phaser: number; phaserRate: number };
   /** Output gain in dB. */
   gain: number;
 }
@@ -67,28 +82,75 @@ export interface SfxDocument { kind: 'sfx'; schemaVersion: 1; seed: number; laye
 
 /** Ticks per quarter note. */
 export const PPQ = 96;
-/** start and length in ticks from the pattern start; pitch is a MIDI note number; velocity 1..127. (start, pitch) is unique per pattern. */
-export interface Note { start: number; length: number; pitch: number; velocity: number }
-export interface Pattern { id: string; name: string; bars: number; notes: Note[] }
-/** A pattern placed on its track; bar is 1-based. */
-export interface Clip { bar: number; patternId: string }
+/**
+ * start and length in ticks from the pattern start; pitch is a MIDI note number; velocity 1..127. (start, pitch) is
+ * unique per pattern. Optional articulation: glide slides in from the previous note (patch glide time), vib adds
+ * vibrato of that depth in semitones, bend moves the pitch by that many semitones over the note, ret retriggers the
+ * note that many times within its length (rolls, ratchets), flam adds a soft grace hit just before it.
+ */
+export interface Note { start: number; length: number; pitch: number; velocity: number; glide?: boolean; vib?: number; bend?: number; ret?: number; flam?: boolean }
+/**
+ * How a pattern follows the song's chord track. chord: chord tones map to the same chord tones of the sounding chord
+ * (a third stays a third), other notes move by scale steps with them. scale: the pattern moves by scale steps from
+ * its reference root to the chord's root. root: the pattern moves in parallel by the root interval.
+ */
+export type FollowMode = 'chord' | 'scale' | 'root';
+/** follow and chordRef: the pattern is written against chordRef (default: the tonic chord of the key) and follows the chord track. */
+export interface Pattern { id: string; name: string; bars: number; notes: Note[]; follow?: FollowMode; chordRef?: string }
+/** A pattern placed on its track; bar is 1-based; transpose (semitones) shifts this placement only. */
+export interface Clip { bar: number; patternId: string; transpose?: number }
 /**
  * One sound of a drum kit. Drum notes address a lane by its midi number (General MIDI percussion key).
  * pitch is the MIDI note the patch is played at, length the gate time in seconds; choke names a lane this hit cuts off.
  */
 export interface DrumLane { id: string; name: string; midi: number; patch: Patch; pitch: number; length: number; gain: number; pan: number; choke?: string }
 export interface DrumKit { lanes: DrumLane[] }
+
+/**
+ * Track parameters that can change over the song. volume: dB added to the track volume; pan: -1..1 replacing the
+ * track pan; cutoff: semitones added to every filter cutoff; pitch: semitones added to every note; reverb and delay:
+ * send levels 0..1 replacing the track sends.
+ */
+export type AutomationParam = 'volume' | 'pan' | 'cutoff' | 'pitch' | 'reverb' | 'delay';
+/** bar is a song position counted from 1 (2.5 = the middle of bar 2). */
+export interface AutomationPoint { bar: number; value: number }
+/** Before the first point and after the last one the value holds. linear ramps between points, step jumps at them. */
+export interface Automation { param: AutomationParam; points: AutomationPoint[]; curve: 'linear' | 'step' }
+/** Three-band EQ: shelves below lowFreq and above highFreq, a peak at midFreq (gains in dB, q 0.3..8). */
+export interface EqInsert { lowGain: number; lowFreq: number; midGain: number; midFreq: number; midQ: number; highGain: number; highFreq: number }
+/** Compressor: threshold in dBFS, ratio n:1, attack and release in seconds, makeup gain in dB. */
+export interface CompInsert { threshold: number; ratio: number; attack: number; release: number; makeup: number }
+/** Sidechain ducking: the track drops by up to amount dB while source is loud and recovers within release seconds. */
+export interface DuckInsert { source: string; amount: number; release: number }
+export interface Inserts { eq?: EqInsert; comp?: CompInsert; duck?: DuckInsert }
+
 interface TrackBase {
   id: string; name: string;
   /** dB */
   volume: number;
   pan: number; muted: boolean; locked: boolean; sends: Sends;
   patterns: Pattern[]; clips: Clip[];
+  automation?: Automation[];
+  inserts?: Inserts;
+  /** Adaptive music: the intensity layer (1-4) from which this track sounds; untagged tracks belong to layer 1. */
+  intensity?: number;
 }
 export type SynthTrack = TrackBase & { kind: 'synth'; patch: Patch; polyphony: number };
 export type DrumTrack = TrackBase & { kind: 'drums'; kit: DrumKit };
 export type Track = SynthTrack | DrumTrack;
 export interface SongKey { tonic: string; scale: string }
+
+/** One chord of the chord track: it starts at beat (1-based, fractions allowed) of bar and lasts until the next one. "." is no chord. */
+export interface ChordSlot { bar: number; beat: number; symbol: string }
+export type SectionKind = 'section' | 'stinger' | 'transition';
+/** A named part of the song. energy 1-5 is the planned intensity; stingers and transitions are exported as one-shots. */
+export interface PlanSection { name: string; from: number; to: number; energy?: number; kind?: SectionKind }
+export type TrackRole = 'melody' | 'counter' | 'harmony' | 'pad' | 'arp' | 'bass' | 'drums' | 'percussion' | 'texture' | 'fx';
+/** What a track is for, and the register it should stay in (note names such as C3). */
+export interface PlanRole { trackId: string; role: TrackRole; low?: string; high?: string }
+/** The composer's plan, kept with the song so the analysis can report where the music departs from it. */
+export interface SongPlan { sections: PlanSection[]; roles: PlanRole[]; notes?: string }
+
 export interface MusicDocument {
   kind: 'music'; schemaVersion: 1; seed: number;
   bpm: number;
@@ -101,6 +163,9 @@ export interface MusicDocument {
   loop: { from: number; to: number } | null;
   tracks: Track[];
   master: Master;
+  /** The chord track: chord symbols or Roman numerals, sorted by position. Following patterns play along with it. */
+  chords?: ChordSlot[];
+  plan?: SongPlan;
 }
 export type AudioDocument = SfxDocument | MusicDocument;
 
@@ -197,7 +262,9 @@ export interface EditScope {
   allowSongSettings?: boolean;
 }
 
-export type SfxCategory = 'coin' | 'laser' | 'explosion' | 'powerup' | 'hit' | 'jump' | 'blip' | 'click' | 'alarm' | 'random';
+export type SfxCategory =
+  | 'coin' | 'laser' | 'explosion' | 'powerup' | 'hit' | 'jump' | 'blip' | 'click' | 'alarm'
+  | 'footstep' | 'confirm' | 'cancel' | 'whoosh' | 'creature' | 'glitch' | 'jingle' | 'magic' | 'random';
 export type PatchValue = number | string | boolean | number[];
 /** layerId for SFX; trackId for a synth track; trackId and laneId for one drum sound. */
 export interface PatchTarget { layerId?: string; trackId?: string; laneId?: string }
@@ -209,25 +276,59 @@ export type Operation =
   | (PatchTarget & { op: 'patch_params'; params: Record<string, PatchValue> })
   // sound effects
   | { op: 'sfx_generate'; category: SfxCategory; seed?: number }
-  | { op: 'sfx_mutate'; amount?: number; seed?: number; layerIds?: string[] }
+  /** lock lists patch parameters (dotted paths) the mutation must leave alone. */
+  | { op: 'sfx_mutate'; amount?: number; seed?: number; layerIds?: string[]; lock?: string[] }
   | { op: 'add_layer'; id: string; name?: string; copyFrom?: string; preset?: string; patch?: Patch; pitch?: number; start?: number; length?: number; velocity?: number; gain?: number; pan?: number }
   | { op: 'update_layer'; layerId: string; name?: string; muted?: boolean; locked?: boolean; pitch?: number; start?: number; length?: number; velocity?: number; gain?: number; pan?: number; sends?: Partial<Sends> }
   | { op: 'remove_layer'; layerId: string }
   // music structure
   | { op: 'song_settings'; bpm?: number; timeSignature?: [number, number]; key?: SongKey; swing?: number; bars?: number; loop?: { from: number; to: number } | null }
   | { op: 'add_track'; id: string; name?: string; kind?: 'synth' | 'drums'; copyFrom?: string; preset?: string; patch?: Patch; kit?: string; index?: number }
-  | { op: 'update_track'; trackId: string; name?: string; volume?: number; pan?: number; muted?: boolean; locked?: boolean; sends?: Partial<Sends>; polyphony?: number }
+  | { op: 'update_track'; trackId: string; name?: string; volume?: number; pan?: number; muted?: boolean; locked?: boolean; sends?: Partial<Sends>; polyphony?: number; intensity?: number | null }
   | { op: 'remove_track'; trackId: string }
   | { op: 'reorder_tracks'; trackIds: string[] }
-  | { op: 'add_pattern'; trackId: string; id: string; name?: string; bars?: number; copyFrom?: string }
-  | { op: 'update_pattern'; trackId: string; patternId: string; name?: string; bars?: number }
+  | { op: 'add_pattern'; trackId: string; id: string; name?: string; bars?: number; copyFrom?: string; follow?: FollowMode | 'off'; chordRef?: string }
+  | { op: 'update_pattern'; trackId: string; patternId: string; name?: string; bars?: number; follow?: FollowMode | 'off'; chordRef?: string | null }
   | { op: 'remove_pattern'; trackId: string; patternId: string }
   | { op: 'arrange'; trackId: string; sequence?: string; clips?: Clip[]; from?: number }
+  // harmony, plan and production
+  | { op: 'set_chords'; progression: string; from?: number }
+  | { op: 'set_plan'; sections?: PlanSection[]; roles?: PlanRole[]; notes?: string; chords?: string }
+  | { op: 'set_automation'; trackId: string; param: AutomationParam; points?: string | AutomationPoint[]; curve?: 'linear' | 'step'; clear?: boolean }
+  | { op: 'set_inserts'; trackId: string; eq?: Partial<EqInsert> | null; comp?: Partial<CompInsert> | null; duck?: Partial<DuckInsert> | null }
   // music notes
-  | { op: 'write_notes'; trackId: string; patternId: string; lines: string[]; grid?: number; mode?: 'replace' | 'merge'; fromBar?: number; velocity?: number }
+  | {
+    op: 'write_notes'; trackId: string; patternId: string; lines: string[]; grid?: number; mode?: 'replace' | 'merge'; fromBar?: number; velocity?: number;
+    /** Numbers in the lines are chord tones (1 3 5 7 9, 8 = root an octave up) or scale degrees instead of note names. */
+    relativeTo?: 'chord' | 'scale';
+    /** The octave of degree 1 for relativeTo (default 4). */
+    octave?: number;
+    /** Register for chord symbols in braces such as {Am7}: lowest and highest note names and the number of voices. */
+    voicing?: { low?: string; high?: string; voices?: number };
+  }
   | { op: 'write_drums'; trackId: string; patternId: string; lanes: Record<string, string>; grid?: number; mode?: 'replace' | 'merge'; fromBar?: number }
   | { op: 'edit_notes'; trackId: string; patternId: string; remove?: { start: number; pitch: number }[]; add?: Note[] }
-  | { op: 'transform_notes'; trackId: string; patternId: string; bars?: { from: number; to: number }; transpose?: number; shift?: number; velocityScale?: number; velocityAdd?: number };
+  | {
+    op: 'transform_notes'; trackId: string; patternId: string; bars?: { from: number; to: number }; transpose?: number; shift?: number; velocityScale?: number; velocityAdd?: number;
+    /** Diatonic transposition by scale steps of the song key. */
+    scaleSteps?: number;
+    /** Mirror the pitches around this note (for example "E4"), staying in the key. */
+    invert?: string;
+    /** Play the selection backwards. */
+    reverse?: boolean;
+    /** Shift the order of the pitches by this many notes while the rhythm stays. */
+    rotate?: number;
+    /** Gate as a share of the time to the next note: 1 = legato, 0.5 = staccato. */
+    legato?: number;
+    /** Spread every chord: each next note starts this many ticks later (negative strums downwards). */
+    strum?: number;
+    /** Copies that repeat each note later and quieter. */
+    echo?: { count: number; delay: number; decay?: number };
+    /** Seeded random timing (ticks) and velocity changes, so repeats do not sound mechanical. */
+    humanize?: { timing?: number; velocity?: number; seed?: number };
+    /** Turn every chord into an arpeggio of rate ticks per note. */
+    arpeggiate?: { rate: number; style?: 'up' | 'down' | 'updown' | 'random'; seed?: number };
+  };
 
 export interface ApplyRequest {
   expectedRevision: string;
@@ -303,6 +404,55 @@ export interface TrackStats {
   unpitched?: boolean;
   density: number; maxPolyphony: number;
   peakDb: number; rmsDb: number; centroidHz: number; bandsDb: number[]; activeBars: string;
+  /** Sharpness of the track on its own in acum. */
+  sharpness?: number | null;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Listening notes and samples
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** A note a person leaves while listening: what to change, where, and whether the agent has dealt with it. */
+export interface Feedback {
+  id: string; projectId: string; assetId: string;
+  /** The revision that was playing when the note was written. */
+  revisionId: string;
+  text: string;
+  rating?: 'up' | 'down';
+  /** Song position (1-based bar) or sound-effect time in seconds the note refers to. */
+  bar?: number; timeSec?: number;
+  trackId?: string; layerId?: string;
+  status: 'open' | 'resolved';
+  /** What the agent changed in response, and in which revision. */
+  resolution?: string; resolvedRevisionId?: string;
+  createdAt: string; updatedAt: string;
+}
+/**
+ * An imported audio sample of a project, played by oscillators with wave 'sample'. Edits are kept as settings, never
+ * baked into the audio: trim (frames), fades (seconds), gain (dB), root (MIDI note the recording sounds at) and an
+ * optional loop (frames within the trimmed region). source and license record where the audio came from.
+ */
+export interface SampleInfo {
+  id: string; projectId: string; name: string;
+  sampleRate: number; frames: number;
+  root: number;
+  trim: { start: number; end: number };
+  loop: { start: number; end: number } | null;
+  fadeIn: number; fadeOut: number; gain: number;
+  source: string; license: string;
+  createdAt: string;
+}
+/** A sample ready to play: trimmed, faded and scaled mono audio. */
+export interface SampleData { data: Float32Array; sampleRate: number; root: number; loopStart: number; loopEnd: number }
+/** A musical observation of the critic, phrased as the change that would fix it. */
+export interface CriticFinding { code: string; trackId?: string; bars?: string; message: string }
+export interface PlanReport {
+  /** Planned chords that the notes do not play (only mismatches). */
+  chords: { bar: number; beat: number; planned: string; heard: string }[];
+  /** Every planned section with its measured level. */
+  sections: { name: string; from: number; to: number; energy?: number; energyDb: number }[];
+  /** Planned registers that tracks leave (only tracks with notes outside); an empty planned bound is open. */
+  registers: { trackId: string; role: TrackRole; planned: [string, string]; actual: [string, string]; outside: number }[];
 }
 export interface AnalysisReport {
   sampleRate: number;
@@ -313,6 +463,8 @@ export interface AnalysisReport {
   level: { peakDb: number; rmsDb: number; lufs: number | null; clippedSamples: number; limiterReductionDb: number };
   silence: { leadMs: number; tailMs: number };
   spectrum: { centroidHz: number; bandsDb: number[] };
+  /** Psychoacoustic sharpness of the whole render in acum (about 1-1.6 mellow, 1.6-2.4 bright, above 3 harsh, white noise is about 3); null when silent. */
+  sharpness?: number | null;
   sfx?: {
     attackMs: number; decayMs: number;
     /** 0 = pure tone, 1 = noise */
@@ -321,12 +473,22 @@ export interface AnalysisReport {
   };
   music?: {
     chords: string[];
+    /** The chord of every bar as a Roman numeral of the key ("?" when it fits none). */
+    romans?: string[];
     energyDb: number[];
     inKeyPct: number;
     outOfKey: { trackId: string; bar: number; note: string }[];
     clashes: { bar: number; beat: number; a: string; b: string; beats: number }[];
     tracks: TrackStats[];
-    loopSeam: { jumpDb: number; ok: boolean } | null;
+    /**
+     * jumpDb: the level step at the seam; typicalJumpDb: the median step between neighbouring bars inside the song;
+     * clickDb: how far the sample step at the seam exceeds every step of the music around it (6 dB or more is a click).
+     */
+    loopSeam: { jumpDb: number; ok: boolean; typicalJumpDb?: number; clickDb?: number } | null;
+    plan?: PlanReport;
+    critic?: { metrics: Record<string, number | string | null>; findings: CriticFinding[] };
+    /** Share of each track that stays audible above the rest of the mix, and the track that masks it most. */
+    audibility?: { id: string; audibilityPct: number; maskedBy: string | null }[];
   };
   /** With compareTo: [before, after] per changed headline number. */
   delta?: Record<string, [number, number]>;

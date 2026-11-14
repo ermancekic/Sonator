@@ -18,6 +18,8 @@ export interface PatchEditorProps {
   open?: ParamSpec['group'][];
   /** Keeps the patch in the project's instrument bank under a name. */
   onSave?(name: string): Promise<boolean> | void;
+  /** The project's samples, for oscillators that play one. */
+  samples?: { id: string; name: string }[];
 }
 
 /** Bank names are IDs: letters, digits, - and _. */
@@ -101,13 +103,24 @@ export function ParamSlider({ spec, value, label, format, disabled, onPreview, o
 }
 
 /** Sliders, switches and choices for every parameter of a patch, grouped in signal order. */
-export function PatchEditor({ patch, disabled, onPreview, onCommit, presets, onPreset, open = ['osc1', 'amp'], onSave }: PatchEditorProps) {
+export function PatchEditor({ patch, disabled, onPreview, onCommit, presets, onPreset, open = ['osc1', 'amp'], onSave, samples }: PatchEditorProps) {
   const t = useT();
-  const [steps, setSteps] = useState<string | null>(null);
+  // Text being typed into a list field, per parameter, until it is committed.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const control = (spec: ParamSpec) => {
     const value = getPatchParam(patch, spec.path);
     const label = t(PARAM_LABELS[spec.path] ?? spec.path);
     if (spec.kind === 'number') return <ParamSlider key={spec.path} spec={spec} value={value as number} disabled={disabled} onPreview={onPreview} onCommit={onCommit}/>;
+    if (spec.kind === 'text') {
+      return <label className="param-row" key={spec.path} title={spec.description}>
+        <span>{label}</span>
+        <select value={value as string} disabled={disabled} onChange={event => onCommit({ [spec.path]: event.target.value })}>
+          <option value="">{t('Kein Sample')}</option>
+          {(samples ?? []).map(sample => <option key={sample.id} value={sample.id}>{sample.name}</option>)}
+          {value && !(samples ?? []).some(sample => sample.id === value) && <option value={value as string}>{value as string}</option>}
+        </select>
+      </label>;
+    }
     if (spec.kind === 'enum') {
       return <label className="param-row" key={spec.path} title={spec.description}>
         <span>{label}</span>
@@ -123,21 +136,30 @@ export function PatchEditor({ patch, disabled, onPreview, onCommit, presets, onP
       </label>;
     }
     const current = (value as number[]).join(', ');
-    const invalid = steps !== null && parseSteps(steps) === null;
+    const draft = drafts[spec.path];
+    const invalid = draft !== undefined && parseSteps(draft, spec) === null;
+    const clear = () => setDrafts(previous => { const next = { ...previous }; delete next[spec.path]; return next; });
     const commitSteps = () => {
-      const parsed = steps === null ? null : parseSteps(steps);
-      setSteps(null);
+      const parsed = draft === undefined ? null : parseSteps(draft, spec);
+      clear();
       if (parsed && parsed.join() !== (value as number[]).join()) onCommit({ [spec.path]: parsed });
     };
     return <label className="param-row" key={spec.path} title={spec.description}>
       <span>{label}</span>
       <input
-        type="text" className={invalid ? 'invalid' : ''} disabled={disabled} placeholder={t('z. B. 0, 7, 12')} value={steps ?? current}
+        type="text" className={invalid ? 'invalid' : ''} disabled={disabled} placeholder={spec.path === 'arp.steps' ? t('z. B. 0, 7, 12') : `${spec.min} … ${spec.max}`} value={draft ?? current}
         aria-invalid={invalid}
-        onChange={event => setSteps(event.target.value)} onBlur={commitSteps}
-        onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { setSteps(null); event.currentTarget.blur(); } }}
+        onChange={event => { const text = event.target.value; setDrafts(previous => ({ ...previous, [spec.path]: text })); }} onBlur={commitSteps}
+        onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { clear(); event.currentTarget.blur(); } }}
       />
     </label>;
+  };
+  // Table and sample settings matter only for an oscillator that plays them.
+  const relevant = (spec: ParamSpec) => {
+    const osc = spec.path.startsWith('osc1.') ? patch.osc1 : spec.path.startsWith('osc2.') ? patch.osc2 : null;
+    if (osc && spec.path.endsWith('.table')) return osc.wave === 'table';
+    if (osc && spec.path.endsWith('.sample')) return osc.wave === 'sample';
+    return true;
   };
 
   return <div className="patch-editor">
@@ -159,7 +181,7 @@ export function PatchEditor({ patch, disabled, onPreview, onCommit, presets, onP
       return <details className="compact-details param-group" key={group.id} open={open.includes(group.id) || undefined}>
         <summary>{t(group.label)}{off && <small> · {t('Aus')}</small>}</summary>
         {envelope && <EnvelopeGraph adsr={envelope} label={t('Hüllkurve')}/>}
-        {specs.filter(spec => !off || spec.path === 'osc2.level' || spec.path === 'fm' || spec.path === 'osc2.wave' || spec.path === 'filter.type').map(control)}
+        {specs.filter(spec => relevant(spec) && (!off || spec.path === 'osc2.level' || spec.path === 'fm' || spec.path === 'osc2.wave' || spec.path === 'filter.type')).map(control)}
       </details>;
     })}
   </div>;

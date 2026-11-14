@@ -35,11 +35,16 @@ const randomSeed = () => Math.floor(Math.random() * 0xffffffff);
  * properties of the selected layer with its patch on the right. Every finished gesture is one revision.
  */
 export function SfxEditor(props: EditorProps<SfxDocument>) {
-  const { project, presets, detail, document, editable, apply, undo, redo, canUndo, canRedo, settings, externalChange, setMenus, setShortcuts, holdExternalChanges, saveInstrument, slots } = props;
+  const {
+    project, presets, detail, document, revisionId, samples, editable, apply, adjustLevels, undo, redo, canUndo, canRedo, settings, externalChange,
+    setMenus, setShortcuts, holdExternalChanges, saveInstrument, slots,
+  } = props;
   const t = useT();
   const locale = localeOf(useLanguage());
   const sampleRate = project.profile.sampleRate;
   useSyncExternalStore(player.subscribe, player.getVersion);
+  // Sample-based layers sound different once a sample or its settings change.
+  const samplesSignature = useSyncExternalStore(player.subscribe, () => player.samplesSignature);
 
   const [selectedId, setSelectedId] = useState('');
   // A preview belongs to the document it was made on; once a new head arrives it no longer applies.
@@ -62,6 +67,8 @@ export function SfxEditor(props: EditorProps<SfxDocument>) {
     ...project.profile.bank.map(entry => ({ name: entry.name, group: t('Projekt'), description: '' })),
     ...(presets?.instruments ?? []),
   ], [project.profile.bank, presets, t]);
+  const sampleOptions = useMemo(() => samples.map(sample => ({ id: sample.id, name: sample.name })), [samples]);
+  const layerTargets = useMemo(() => shown.layers.map(layer => ({ id: layer.id, name: layer.name })), [shown.layers]);
   const seconds = (value: number) => formatDuration(value, locale);
 
   // Render, analyse and draw off the main thread whenever the sound changes; older answers are dropped.
@@ -75,7 +82,7 @@ export function SfxEditor(props: EditorProps<SfxDocument>) {
       }).catch(() => undefined);
     }, preview ? 30 : 0);
     return () => clearTimeout(timer);
-  }, [shown, sampleRate, detail.asset.name, preview]);
+  }, [shown, sampleRate, detail.asset.name, preview, samplesSignature]);
 
   useEffect(() => { player.setVolume(settings.volume); }, [settings.volume]);
   useEffect(() => () => player.stop(), []);
@@ -240,7 +247,11 @@ export function SfxEditor(props: EditorProps<SfxDocument>) {
         </span>
       </div>
     </section>
-    {settings.showInspector && <Inspector slots={slots}>
+    {settings.showInspector && <Inspector slots={slots} feedback={{
+      asset: detail.asset, revisionId, targets: layerTargets,
+      // Seconds into the sound while it plays.
+      position: () => { const time = player.soundTime(); return time >= 0 ? time : null; },
+    }}>
       {selected ? <>
         <div className="param-group">
           <label className="param-row"><span>{t('Name')}</span>
@@ -260,7 +271,7 @@ export function SfxEditor(props: EditorProps<SfxDocument>) {
           })}
         </div>
         <PatchEditor
-          patch={selected.patch} disabled={!canEdit} presets={instruments} onSave={name => saveInstrument(name, selected.patch)}
+          patch={selected.patch} disabled={!canEdit} presets={instruments} samples={sampleOptions} onSave={name => saveInstrument(name, selected.patch)}
           onPreview={params => previewWith(params ? [{ op: 'patch_params', layerId: selected.id, params }] : null)}
           onCommit={params => void commit([{ op: 'patch_params', layerId: selected.id, params }], t('Klang geändert'))}
           onPreset={name => void commit([{ op: 'set_instrument', layerId: selected.id, preset: name }], t('Instrument {name} geladen', { name }))}
@@ -276,6 +287,12 @@ export function SfxEditor(props: EditorProps<SfxDocument>) {
             <span>{t('Limiter')}</span>
             <input type="checkbox" role="switch" checked={shown.master.limiter} disabled={!editable} onChange={event => void commit([{ op: 'set_master', limiter: event.target.checked }], t('Master geändert'))}/>
           </label>
+          <div className="level-actions">
+            <button className="button small" disabled={!editable} onClick={() => void adjustLevels('normalize')}
+              title={t('Misst den Sound und stellt den Master so, dass die Spitze den Zielpegel des Klangprofils ({target} dB) erreicht.', { target: project.profile.loudness.sfxPeakDb })}>
+              <Icon name="sliders" size={13}/> {t('Pegel angleichen')}
+            </button>
+          </div>
         </details>
       </> : <p className="empty-small">{t('Dieser Sound hat keine Ebenen.')}</p>}
     </Inspector>}

@@ -22,6 +22,14 @@ export async function api<T>(path: string, body?: unknown, method = body ? 'POST
 
 export const requestId = () => crypto.randomUUID();
 
+/** The bytes of a file as base64, for uploads inside JSON (samples, MIDI files). */
+export const readFileBase64 = (file: Blob) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => { const url = String(reader.result); resolve(url.slice(url.indexOf(',') + 1)); };
+  reader.onerror = () => reject(new Error(t('Die Datei konnte nicht gelesen werden.')));
+  reader.readAsDataURL(file);
+});
+
 type QueryParams = Record<string, string | number | boolean | undefined>;
 const query = (params: QueryParams) => {
   const entries = Object.entries(params)

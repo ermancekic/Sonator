@@ -1,6 +1,6 @@
 /* Sound-profile dialog and saving instruments to the project bank. Colours come from styles.css. */
 
-.profile-modal {
+.modal.profile-modal {
   width: min(760px, calc(100vw - 32px));
 }
 

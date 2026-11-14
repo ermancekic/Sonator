@@ -2,7 +2,7 @@
 // applyOperations; the editor previews them locally with previewOperations.
 import { sfxSeconds, SFX_MAX_SECONDS } from './dsp/render.js';
 import { mixSeed, createRng } from './dsp/math.js';
-import { mutatePatch, patchProblems, withPatchParams } from './patch.js';
+import { PATCH_PARAMS, mutatePatch, normalizePatch, patchProblems, withPatchParams } from './patch.js';
 import { DEFAULT_MASTER, defaultLayer, generateSfx, SFX_CATEGORIES } from './presets.js';
 import { applyMusicOperation, createMusicDocument, describeMusic, diffMusic, validateMusic } from './music.js';
 import {
@@ -42,6 +42,27 @@ export function createDocument(input: Pick<CreateAssetInput, 'kind' | 'category'
   const report = validateDocument(doc, context);
   if (!report.valid) fail('INVALID_DOCUMENT', report.issues.filter(issue => issue.severity === 'error').map(issue => issue.message).join(' '));
   return doc;
+}
+
+/**
+ * Brings a document saved by an earlier version up to date: patches gain every parameter added since, with the
+ * default that keeps their sound unchanged. Returns the same object when nothing was missing.
+ */
+export function migrateDocument<T extends AudioDocument>(doc: T): T {
+  if (!doc || typeof doc !== 'object') return doc;
+  if (doc.kind === 'sfx') {
+    if (!Array.isArray(doc.layers) || doc.layers.every(layer => normalizePatch(layer.patch) === layer.patch)) return doc;
+    return { ...doc, layers: doc.layers.map(layer => ({ ...layer, patch: normalizePatch(layer.patch) })) };
+  }
+  if (!Array.isArray(doc.tracks)) return doc;
+  const stale = doc.tracks.some(track => track.kind === 'synth' ? normalizePatch(track.patch) !== track.patch : track.kit?.lanes?.some(lane => normalizePatch(lane.patch) !== lane.patch));
+  if (!stale) return doc;
+  return {
+    ...doc,
+    tracks: doc.tracks.map(track => track.kind === 'synth'
+      ? { ...track, patch: normalizePatch(track.patch) }
+      : { ...track, kit: { ...track.kit, lanes: track.kit.lanes.map(lane => ({ ...lane, patch: normalizePatch(lane.patch) })) } }),
+  };
 }
 
 export function describeDocument(doc: AudioDocument): AssetInfo {
@@ -127,9 +148,10 @@ function applySfxOperation(doc: SfxDocument, operation: Operation, context: Engi
     case 'sfx_mutate': {
       const amount = operation.amount ?? 0.15;
       requireValue(inRange(amount, 0, 1), 'INVALID_AMOUNT', 'amount must be between 0 and 1.');
+      for (const path of operation.lock ?? []) requireValue(PATCH_PARAMS.some(spec => spec.path === path || spec.path.startsWith(`${path}.`)), 'PATCH_PARAM', `lock: ${path} is not a patch parameter or group (for example amp, pitchEnv.amount or osc1.duty).`);
       const seed = operation.seed ?? mixSeed(doc.seed, 0x5eed);
       const targets = operation.layerIds ? operation.layerIds.map(id => requireLayer(doc, id)) : doc.layers.filter(layer => !layer.locked);
-      targets.forEach((layer, index) => { layer.patch = mutatePatch(layer.patch, amount, createRng(mixSeed(seed, index + 1))); });
+      targets.forEach((layer, index) => { layer.patch = mutatePatch(layer.patch, amount, createRng(mixSeed(seed, index + 1)), operation.lock ?? []); });
       return;
     }
     case 'add_layer': {
@@ -240,3 +262,54 @@ export function previewOperations(original: AudioDocument, operations: Operation
 }
 
 export const fullScope = (): EditScope => ({ ...FULL_SCOPE });
+
+/** The sound effect after sfx_mutate with this amount and seed, without storing it: for ranking candidates. */
+export function mutatePatchDocument(doc: SfxDocument, amount: number, seed: number, lock: string[] = []): SfxDocument {
+  return applyOperations(doc, [{ op: 'sfx_mutate', amount, seed, lock }]).document as SfxDocument;
+}
+
+/**
+ * A sound between two sound effects: amount 0 is a, 1 is b. Layers pair up by position; numbers move between the two
+ * values (times and frequencies on a log scale), choices switch at the half. A layer only one sound has fades in or out.
+ */
+export function morphDocuments(a: SfxDocument, b: SfxDocument, amount: number): SfxDocument {
+  requireValue(inRange(amount, 0, 1), 'INVALID_AMOUNT', 'amount must be between 0 and 1.');
+  const mix = (x: number, y: number, log = false) => log && x > 0 && y > 0 ? Math.exp(Math.log(x) + (Math.log(y) - Math.log(x)) * amount) : x + (y - x) * amount;
+  const patchOf = (first: SfxLayer['patch'], second: SfxLayer['patch']) => {
+    const next = structuredClone(amount < 0.5 ? first : second) as unknown as Record<string, unknown>;
+    for (const spec of PATCH_PARAMS) {
+      if (spec.kind !== 'number') continue;
+      const keys = spec.path.split('.');
+      const read = (patch: unknown) => keys.reduce<unknown>((node, key) => (node as Record<string, unknown>)?.[key], patch) as number;
+      let value = mix(read(first), read(second), spec.scale === 'log');
+      if (spec.integer) value = Math.round(value);
+      let node = next;
+      for (const key of keys.slice(0, -1)) node = node[key] as Record<string, unknown>;
+      node[keys.at(-1)!] = Math.min(spec.max!, Math.max(spec.min!, value));
+    }
+    return next as unknown as SfxLayer['patch'];
+  };
+  const count = Math.max(a.layers.length, b.layers.length);
+  const layers: SfxLayer[] = [];
+  for (let index = 0; index < count; index++) {
+    const x = a.layers[index], y = b.layers[index];
+    const only = x ?? y;
+    if (!x || !y) {
+      // Present in one sound only: its level follows the morph towards silence.
+      const weight = x ? 1 - amount : amount;
+      layers.push({ ...structuredClone(only), id: `${only.id}-${index}`, gain: Math.max(-60, only.gain + 20 * Math.log10(Math.max(1e-3, weight))) });
+      continue;
+    }
+    layers.push({
+      ...structuredClone(amount < 0.5 ? x : y), id: amount < 0.5 ? x.id : y.id,
+      patch: patchOf(x.patch, y.patch),
+      pitch: mix(x.pitch, y.pitch), start: mix(x.start, y.start), length: mix(x.length, y.length, true), velocity: Math.round(mix(x.velocity, y.velocity)),
+      gain: mix(x.gain, y.gain), pan: mix(x.pan, y.pan), sends: { reverb: mix(x.sends.reverb, y.sends.reverb), delay: mix(x.sends.delay, y.sends.delay) },
+    });
+  }
+  // IDs must stay unique after pairing.
+  const seen = new Set<string>();
+  for (const layer of layers) { let id = layer.id, n = 2; while (seen.has(id)) id = `${layer.id}-${n++}`; layer.id = id; seen.add(id); }
+  const master = amount < 0.5 ? a.master : b.master;
+  return { kind: 'sfx', schemaVersion: 1, seed: amount < 0.5 ? a.seed : b.seed, layers, master: { ...structuredClone(master), gain: mix(a.master.gain, b.master.gain) } };
+}

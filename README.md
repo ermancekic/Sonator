@@ -7,15 +7,17 @@ Local sound-effect and music studio with MCP for Codex, Claude and Antigravity, 
 ## Features
 
 - Projects with sound profiles: sample rate, loudness targets, song defaults, allowed waveforms, instrument bank
-- Deterministic synthesizer: two oscillators, FM, envelopes, pitch envelope, arpeggio, LFO, filter, drive, bitcrush, chorus
-- Sound effects from layers, with generators (coin, laser, explosion, power-up, hit, jump, blip, click, alarm), mutate and variants
-- Music with tracks, reusable patterns on a bar grid, piano roll, drum step grid, drum kits, instrument presets, swing and loop region
-- Mixer with volume, pan, reverb and delay sends and a master limiter
+- Deterministic synthesizer: two oscillators, wavetables, samples, FM, envelopes, pitch envelope with target and repeat, glide, tracker macros, arpeggio, LFO, filter, drive, bitcrush, phaser, chorus
+- Sound effects from layers, with 17 generators, mutate with locks, variant sets, morphing and search by description (CLAP)
+- Music with tracks, reusable patterns, a chord track that patterns follow, a song plan, piano roll, drum step grid, drum kits, instrument presets, swing and loop region
+- Mixer with volume, pan, sends, automation, EQ, compressor, sidechain ducking, level and balance by measurement and a master limiter
 - Live playback in the browser that follows edits while it plays
-- Analysis for agents that cannot hear: levels, loudness, spectrum, pitch contour, chords per bar, key, clashes, per-track levels and labelled images
-- Compact music notation with checked bar lines for agents
+- Analysis for agents that cannot hear: levels, loudness, sharpness, spectrum, pitch contour, chords and Roman numerals per bar, key, clashes, audibility per track, plan check, composition critic and labelled images
+- Compact music notation with checked bar lines, macros, articulation, chord symbols and degrees, plus a library of worked examples
+- Listening notes from people that agents resolve, and an optional audio-model listener
+- MIDI and WAV sample import
 - Revisions, undo and redo, edit scopes and locks
-- Export: WAV with loop points, Ogg Vorbis, seamless loops, stems, MIDI and project files
+- Export: WAV and Ogg with loop points, seamless loops, stems, MIDI, metadata, adaptive bundles with a Godot script, audio sprites and project files
 - English and German interface
 - MCP runs with an inspect-before-finish gate, agent status and a stdio bridge
 

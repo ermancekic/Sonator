@@ -1,9 +1,10 @@
-import { Fragment, memo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { Fragment, memo, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Clip, MusicDocument, Pattern, Track } from '../src/types';
 import { barAt, fits } from './arrangement-helpers';
-import { useT } from './i18n';
+import { msg, useT } from './i18n';
 import { Icon, IconButton } from './icons';
 import { ticksPerBar } from './playback-helpers';
+import { chordBlocks, clipLabel, planBands } from './song-helpers';
 import { usePlayhead } from './use-playhead';
 
 export const HEAD_WIDTH = 188;
@@ -29,7 +30,13 @@ export interface ArrangementProps {
   onZoom(direction: 1 | -1): void;
   hold(active: boolean): void;
   onFocus(): void;
+  /** A double-click on the chord row: edit the chord track. */
+  onEditChords?(): void;
 }
+
+const PLAN_ROW = 22;
+/** Sections that are exported as one-shots instead of loops. */
+const ONE_SHOTS: Record<string, string> = { stinger: msg('Stinger'), transition: msg('Übergang') };
 
 /** A small picture of a pattern's notes, drawn once per pattern and reused by all of its clips. */
 const ClipPreview = memo(function ClipPreview({ pattern, barTicks, drums }: { pattern: Pattern; barTicks: number; drums: boolean }) {
@@ -48,9 +55,12 @@ const ClipPreview = memo(function ClipPreview({ pattern, barTicks, drums }: { pa
 
 interface Drag { trackId: string; fromBar: number; toBar: number; startX: number; valid: boolean }
 
-/** Tracks against bars: place, move and select pattern clips; the ruler sets the play cursor and the loop. */
+/**
+ * Tracks against bars: place, move and select pattern clips. Above them the planned sections (when the song has a
+ * plan), the ruler and the chord track; all three set the play cursor on a click and the loop region on Shift+drag.
+ */
 export function Arrangement(props: ArrangementProps) {
-  const { doc, editable, zoom, trackId, clipBar, solo, cursor, onSelect, onPlace, onMove, onCursor, onLoop, onMute, onSolo, onAddTrack, hold, onFocus } = props;
+  const { doc, editable, zoom, trackId, clipBar, solo, cursor, onSelect, onPlace, onMove, onCursor, onLoop, onMute, onSolo, onAddTrack, hold, onFocus, onEditChords } = props;
   const t = useT();
   const barTicks = ticksPerBar(doc.timeSignature);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -59,6 +69,9 @@ export function Arrangement(props: ArrangementProps) {
   const playhead = useRef<HTMLDivElement>(null);
   const laneWidth = doc.bars * zoom;
   const loop = loopDraft ?? doc.loop;
+  const chords = useMemo(() => chordBlocks(doc), [doc]);
+  const bands = useMemo(() => planBands(doc), [doc]);
+  const planHeight = bands.length ? PLAN_ROW : 0;
 
   usePlayhead(tick => {
     const line = playhead.current;
@@ -119,8 +132,27 @@ export function Arrangement(props: ArrangementProps) {
     event.preventDefault();
     props.onZoom(event.deltaY < 0 ? 1 : -1);
   }}>
-    <div className="arr-grid" style={{ gridTemplateColumns: `${HEAD_WIDTH}px ${laneWidth}px` }}>
-      <div className="arr-corner">{t('Spuren')}</div>
+    <div className="arr-grid" style={{
+      gridTemplateColumns: `${HEAD_WIDTH}px ${laneWidth}px`, gridTemplateRows: `${planHeight ? `${planHeight}px ` : ''}30px 24px`, '--arr-plan': `${planHeight}px`,
+    } as CSSProperties}>
+      {planHeight > 0 && <>
+        <div className="arr-corner arr-plan-corner">{t('Plan')}</div>
+        <div className="arr-plan" onPointerDown={onRulerDown} onPointerMove={onRulerMove} onPointerUp={onRulerUp} onPointerCancel={onRulerUp}>
+          {bands.map(band => <span
+            key={`${band.start}:${band.name}`} className={`arr-section ${band.kind}`} style={{ left: band.start * zoom, width: band.length * zoom }}
+            title={[
+              band.name, t('Takt {from} bis {to}', { from: band.start + 1, to: band.start + band.length }),
+              band.energy !== undefined ? t('Energie {energy} von 5', { energy: band.energy }) : '', ONE_SHOTS[band.kind] ? t(ONE_SHOTS[band.kind]) : '',
+            ].filter(Boolean).join(' · ')}
+          >
+            <span>{band.name}</span>
+            {band.energy !== undefined && <i className="arr-energy" aria-hidden="true">
+              {Array.from({ length: 5 }, (_, index) => <b key={index} className={index < band.energy! ? 'on' : ''}/>)}
+            </i>}
+          </span>)}
+        </div>
+      </>}
+      <div className="arr-corner arr-tracks-corner">{t('Spuren')}</div>
       <div
         className="arr-ruler" onPointerDown={onRulerDown} onPointerMove={onRulerMove} onPointerUp={onRulerUp} onPointerCancel={onRulerUp}
         title={t('Klicken setzt den Startpunkt, Umschalt+Ziehen den Loop-Bereich.')}
@@ -130,6 +162,17 @@ export function Arrangement(props: ArrangementProps) {
           {zoom >= 22 || index % 4 === 0 ? index + 1 : ''}
         </span>)}
         <div className="arr-cursor" style={{ left: cursor / barTicks * zoom }}/>
+      </div>
+      <div className="arr-corner arr-chord-corner">{t('Akkorde')}</div>
+      <div
+        className="arr-chords" style={{ backgroundSize: `${zoom}px 100%` }} title={t('Die Akkordspur. Doppelklick bearbeitet sie in den Song-Einstellungen.')}
+        onPointerDown={onRulerDown} onPointerMove={onRulerMove} onPointerUp={onRulerUp} onPointerCancel={onRulerUp} onDoubleClick={onEditChords}
+      >
+        {chords.map(chord => <span
+          key={`${chord.bar}:${chord.beat}`} className="arr-chord" style={{ left: chord.start * zoom, width: chord.length * zoom }}
+          title={`${chord.symbol} · ${chord.beat === 1 ? t('Takt {bar}', { bar: chord.bar }) : t('Takt {bar}, Schlag {beat}', { bar: chord.bar, beat: chord.beat })}`}
+        >{chord.length * zoom >= 18 ? chord.symbol : ''}</span>)}
+        {!chords.length && <span className="arr-chords-empty">{t('Keine Akkordspur')}</span>}
       </div>
       {doc.tracks.map(track => {
         const selected = track.id === trackId;
@@ -167,9 +210,13 @@ export function Arrangement(props: ArrangementProps) {
                 onPointerMove={event => moveClipDrag(event, track, clip)}
                 onPointerUp={endClipDrag} onPointerCancel={endClipDrag}
                 onDoubleClick={event => event.stopPropagation()}
-                title={`${pattern?.name ?? clip.patternId} · ${t('Takt {bar}', { bar: clip.bar })}`}
+                title={[
+                  pattern?.name ?? clip.patternId, t('Takt {bar}', { bar: clip.bar }),
+                  clip.transpose ? t('{semitones} Halbtöne transponiert', { semitones: `${clip.transpose > 0 ? '+' : ''}${clip.transpose}` }) : '',
+                  pattern?.follow && track.kind === 'synth' ? t('folgt der Akkordspur') : '',
+                ].filter(Boolean).join(' · ')}
               >
-                <span className="clip-label">{clip.patternId}</span>
+                <span className="clip-label">{clipLabel(clip)}</span>
                 {pattern && <ClipPreview pattern={pattern} barTicks={barTicks} drums={track.kind === 'drums'}/>}
               </div>;
             })}

@@ -2,18 +2,22 @@
 // sliders and list_presets.
 import type { Adsr, Osc, Patch, PatchValue } from './types.js';
 
-export const WAVES = ['sine', 'triangle', 'saw', 'square', 'noise', 'pink', 'lfsr'] as const;
+export const WAVES = ['sine', 'triangle', 'saw', 'square', 'noise', 'pink', 'lfsr', 'table', 'sample'] as const;
 export const LFO_SHAPES = ['sine', 'triangle', 'square', 'random'] as const;
 export const FILTER_TYPES = ['off', 'lp', 'hp', 'bp'] as const;
 export const MAX_ARP_STEPS = 8;
+export const MAX_TABLE_STEPS = 64;
+export const MAX_SEQ_STEPS = 32;
 
 export interface ParamSpec {
   path: string;
-  group: 'osc1' | 'osc2' | 'amp' | 'pitch' | 'lfo' | 'filter' | 'fx' | 'out';
-  kind: 'number' | 'enum' | 'boolean' | 'steps';
+  group: 'osc1' | 'osc2' | 'amp' | 'pitch' | 'lfo' | 'filter' | 'fx' | 'out' | 'seq';
+  /** steps: a list of numbers between min and max with at most maxLength entries; text: an ID or empty. */
+  kind: 'number' | 'enum' | 'boolean' | 'steps' | 'text';
   default: PatchValue;
   min?: number;
   max?: number;
+  maxLength?: number;
   /** log sliders and log mutation for times and frequencies */
   scale?: 'lin' | 'log';
   /** whole numbers only */
@@ -25,12 +29,16 @@ export interface ParamSpec {
 
 const num = (path: string, group: ParamSpec['group'], min: number, max: number, def: number, unit: string, description: string, extra: Partial<ParamSpec> = {}): ParamSpec =>
   ({ path, group, kind: 'number', min, max, default: def, unit, description, scale: 'lin', ...extra });
+const steps = (path: string, group: ParamSpec['group'], min: number, max: number, maxLength: number, description: string): ParamSpec =>
+  ({ path, group, kind: 'steps', default: [], min, max, maxLength, description });
 const oscParams = (id: 'osc1' | 'osc2', level: number): ParamSpec[] => [
-  { path: `${id}.wave`, group: id, kind: 'enum', default: id === 'osc1' ? 'square' : 'sine', options: WAVES, description: 'Waveform. noise = white, pink = softer noise, lfsr = chip noise whose colour follows the note.' },
+  { path: `${id}.wave`, group: id, kind: 'enum', default: id === 'osc1' ? 'square' : 'sine', options: WAVES, description: 'Waveform. noise = white, pink = softer noise, lfsr = chip noise whose colour follows the note, table = the single-cycle wave in table, sample = the project sample named in sample.' },
   num(`${id}.level`, id, 0, 1, level, '', 'Oscillator level; 0 turns it off.'),
   num(`${id}.semi`, id, -48, 48, 0, 'st', 'Transpose in semitones.'),
   num(`${id}.detune`, id, -100, 100, 0, 'ct', 'Fine tune in cents.'),
   num(`${id}.duty`, id, 0.05, 0.95, 0.5, '', 'Pulse width of the square wave; 0.5 is a symmetric square, 0.125 and 0.25 are the classic chip pulses.'),
+  steps(`${id}.table`, id, -1, 1, MAX_TABLE_STEPS, `Single-cycle waveform for wave table: 2-${MAX_TABLE_STEPS} levels between -1 and 1, played stepwise like a chip wavetable (32 steps is classic).`),
+  { path: `${id}.sample`, group: id, kind: 'text', default: '', description: 'ID of a project sample for wave sample (see import_sample and list_samples).' },
 ];
 const adsrParams = (prefix: string, group: ParamSpec['group'], d: Adsr, what: string): ParamSpec[] => [
   num(`${prefix}.attack`, group, 0, 5, d.attack, 's', `${what} attack time.`, { scale: 'log' }),
@@ -44,9 +52,13 @@ export const PATCH_PARAMS: readonly ParamSpec[] = [
   ...oscParams('osc2', 0),
   num('fm', 'osc2', 0, 12, 0, '', 'Phase modulation of osc1 by osc2 (bells, metallic and growling tones). Works even when osc2.level is 0.'),
   ...adsrParams('amp', 'amp', { attack: 0.002, decay: 0.12, sustain: 0.6, release: 0.12 }, 'Volume'),
-  num('pitchEnv.amount', 'pitch', -48, 48, 0, 'st', 'Pitch offset at note start that eases to 0: positive falls to the note (laser, kick), negative rises to it (jump).'),
+  num('pitchEnv.amount', 'pitch', -48, 48, 0, 'st', 'Pitch offset at note start that moves to pitchEnv.target: positive falls to the note (laser, kick), negative rises to it (jump).'),
   num('pitchEnv.time', 'pitch', 0.001, 5, 0.1, 's', 'How long the pitch envelope takes.', { scale: 'log' }),
-  { path: 'arp.steps', group: 'pitch', kind: 'steps', default: [], description: `Chip arpeggio: up to ${MAX_ARP_STEPS} semitone offsets (-24..24) stepped at arp.rate. [0, 12] is the coin jump.` },
+  num('pitchEnv.target', 'pitch', -48, 48, 0, 'st', 'Pitch offset the envelope ends on: 0 lands on the note; amount 0 with target 12 sweeps up an octave and stays there.'),
+  num('pitchEnv.curve', 'pitch', 0.25, 4, 2, '', 'Shape of the pitch move: 2 eases out (fast, then slow), 1 is a straight slide, below 1 starts slowly and accelerates (sfxr delta slide).'),
+  num('pitchEnv.repeat', 'pitch', 0, 30, 0, 'Hz', 'Restarts the pitch envelope this often per second (sfxr repeat: sirens, ratchets, rising chirps); 0 is off.'),
+  num('glide', 'pitch', 0, 2, 0.08, 's', 'Portamento time for notes written as glides (~C4): the pitch slides in from the previous note.', { scale: 'log' }),
+  { path: 'arp.steps', group: 'pitch', kind: 'steps', default: [], min: -24, max: 24, maxLength: MAX_ARP_STEPS, description: `Chip arpeggio: up to ${MAX_ARP_STEPS} semitone offsets (-24..24) stepped at arp.rate. [0, 12] is the coin jump.` },
   num('arp.rate', 'pitch', 1, 60, 12, 'Hz', 'Arpeggio steps per second.', { scale: 'log' }),
   { path: 'arp.loop', group: 'pitch', kind: 'boolean', default: false, description: 'Repeat the steps; otherwise the last step is held.' },
   { path: 'lfo.shape', group: 'lfo', kind: 'enum', default: 'sine', options: LFO_SHAPES, description: 'LFO waveform; random is sample-and-hold.' },
@@ -66,6 +78,14 @@ export const PATCH_PARAMS: readonly ParamSpec[] = [
   num('fx.bits', 'fx', 1, 16, 16, 'bit', 'Bit depth; 16 is off, 4-8 is crunchy.', { integer: true }),
   num('fx.downsample', 'fx', 1, 64, 1, 'x', 'Sample-rate reduction; 1 is off.', { integer: true }),
   num('fx.chorus', 'fx', 0, 1, 0, '', 'Stereo chorus amount.'),
+  num('fx.phaser', 'fx', 0, 1, 0, '', 'Phaser depth: a sweeping notch that adds motion (the sfxr phaser, jet sweeps).'),
+  num('fx.phaserRate', 'fx', 0.05, 10, 0.5, 'Hz', 'Phaser sweep speed.', { scale: 'log' }),
+  steps('seq.volume', 'seq', 0, 1, MAX_SEQ_STEPS, 'Volume macro: levels 0..1 stepped at seq.rate like a tracker volume envelope; [1, 0.8, 0.6, 0.5] decays in steps.'),
+  steps('seq.pitch', 'seq', -24, 24, MAX_SEQ_STEPS, 'Pitch macro: semitone offsets (fractions allowed) stepped at seq.rate, for chip bends and drum pitch drops.'),
+  steps('seq.duty', 'seq', 0.05, 0.95, MAX_SEQ_STEPS, 'Duty macro: pulse widths stepped at seq.rate; cycling 0.125, 0.25, 0.5 gives the NES timbre shifts.'),
+  num('seq.rate', 'seq', 1, 120, 60, 'Hz', 'Steps per second of the macros (60 is the classic frame rate).', { scale: 'log' }),
+  num('seq.loop', 'seq', -1, 31, -1, '', 'Macro step the sequences loop back to while the note is held; -1 holds the last step.', { integer: true }),
+  num('seq.release', 'seq', -1, 31, -1, '', 'Macro step the sequences jump to when the note ends; -1 keeps going.', { integer: true }),
   num('gain', 'out', -60, 12, -6, 'dB', 'Output level of the patch.'),
 ];
 const SPECS = new Map(PATCH_PARAMS.map(spec => [spec.path, spec]));
@@ -104,8 +124,11 @@ export function paramProblem(spec: ParamSpec, value: unknown): string | null {
   }
   if (spec.kind === 'enum') return typeof value === 'string' && spec.options!.includes(value) ? null : `${spec.path} must be one of ${spec.options!.join(', ')}.`;
   if (spec.kind === 'boolean') return typeof value === 'boolean' ? null : `${spec.path} must be true or false.`;
-  if (!Array.isArray(value) || value.length > MAX_ARP_STEPS || value.some(step => typeof step !== 'number' || !Number.isFinite(step) || step < -24 || step > 24)) {
-    return `${spec.path} must be up to ${MAX_ARP_STEPS} semitone offsets between -24 and 24.`;
+  if (spec.kind === 'text') return typeof value === 'string' && /^[a-zA-Z0-9_-]{0,100}$/.test(value) ? null : `${spec.path} must be an ID (letters, digits, _ or -) or empty.`;
+  if (!Array.isArray(value) || value.length > spec.maxLength! || value.some(step => typeof step !== 'number' || !Number.isFinite(step) || step < spec.min! || step > spec.max!)) {
+    return spec.path === 'arp.steps'
+      ? `${spec.path} must be up to ${MAX_ARP_STEPS} semitone offsets between -24 and 24.`
+      : `${spec.path} must be a list of up to ${spec.maxLength} numbers between ${spec.min} and ${spec.max}.`;
   }
   return null;
 }
@@ -130,6 +153,21 @@ export function patchProblems(patch: unknown): string[] {
   };
   walk(patch, '');
   return problems;
+}
+
+/**
+ * A patch saved before parameters were added lacks them: fill every missing parameter with its default, so older
+ * documents keep rendering exactly as before. Values that are present are left alone, valid or not.
+ */
+export function normalizePatch<T>(patch: T): T {
+  if (patch === null || typeof patch !== 'object') return patch;
+  let copy: Node | null = null;
+  for (const spec of PATCH_PARAMS) {
+    if (getAt(patch, spec.path) !== undefined) continue;
+    copy ??= structuredClone(patch) as unknown as Node;
+    setAt(copy, spec.path, Array.isArray(spec.default) ? [...spec.default] : spec.default);
+  }
+  return (copy ?? patch) as T;
 }
 
 /** Applies dotted-path values to a copy of the patch. Throws PATCH_PARAM with the first problem. */
@@ -160,11 +198,17 @@ export function makePatch(overrides: DeepPartial<Patch> = {}): Patch {
   return patch as unknown as Patch;
 }
 
-/** Nudges every continuous parameter by up to amount (0..1) of its range; enums, switches and arpeggio steps stay. */
-export function mutatePatch(patch: Patch, amount: number, random: () => number): Patch {
+/**
+ * Nudges every continuous parameter by up to amount (0..1) of its range; enums, switches, step lists and the
+ * parameters named in lock stay. A locked group ("amp", "pitchEnv") keeps all of its parameters.
+ */
+export function mutatePatch(patch: Patch, amount: number, random: () => number, lock: readonly string[] = []): Patch {
   const next = structuredClone(patch) as unknown as Node;
+  const locked = (path: string) => lock.some(entry => path === entry || path.startsWith(`${entry}.`));
   for (const spec of PATCH_PARAMS) {
     if (spec.kind !== 'number' || spec.integer) continue;
+    // A locked parameter still draws its number, so locking one does not change how the others move.
+    if (locked(spec.path)) { random(); continue; }
     const value = getAt(patch, spec.path) as number;
     const min = spec.min!, max = spec.max!;
     const offset = (random() * 2 - 1) * amount;
@@ -197,7 +241,8 @@ export function patchDelta(patch: Patch): Record<string, PatchValue> {
 export const paramLegend = () => PATCH_PARAMS.map(spec =>
   spec.kind === 'number' ? `${spec.path} ${spec.min}..${spec.max}${spec.unit ? ` ${spec.unit}` : ''}`
     : spec.kind === 'enum' ? `${spec.path} ${spec.options!.join('|')}`
-      : spec.kind === 'boolean' ? `${spec.path} true|false` : `${spec.path} [semitones]`);
+      : spec.kind === 'boolean' ? `${spec.path} true|false`
+        : spec.kind === 'text' ? `${spec.path} sample ID or ""` : `${spec.path} [${spec.min}..${spec.max}] up to ${spec.maxLength}`);
 
 /** White and pink noise and the chip LFSR: the note only colours them, they carry no musical pitch. */
 export const isNoise = (osc: Osc) => osc.wave === 'noise' || osc.wave === 'pink' || osc.wave === 'lfsr';

@@ -80,7 +80,10 @@ describe('local REST editing', () => {
     const base = `/api/assets/${detail.asset.id}`;
     const thumbnail = await app.inject(`${base}/thumbnail?revisionId=${detail.revision.id}`);
     expect(thumbnail.headers['content-type']).toBe('image/png');
-    expect(thumbnail.headers['cache-control']).toContain('immutable');
+    // Revalidated by an ETag that also covers samples and loudness targets: an unchanged view costs a 304.
+    expect(thumbnail.headers['cache-control']).toBe('no-cache');
+    const again = await app.inject({ url: `${base}/thumbnail?revisionId=${detail.revision.id}`, headers: { 'if-none-match': String(thumbnail.headers.etag) } });
+    expect(again.statusCode).toBe(304);
     expect(PNG.sync.read(thumbnail.rawPayload)).toMatchObject({ width: 240, height: 80 });
     const audio = await app.inject(`${base}/audio`);
     expect(audio.headers['content-type']).toBe('audio/wav');
@@ -163,10 +166,12 @@ describe('MCP', () => {
     expect(init.instructions).toContain('cannot hear');
     const { tools } = await rpc<{ tools: { name: string; annotations: { readOnlyHint: boolean } }[] }>(app, 'tools/list', {});
     expect(tools.map(tool => tool.name).sort()).toEqual([
-      'apply_operations', 'cancel_run', 'create_asset', 'create_project', 'create_variant', 'export_asset', 'find_assets', 'finish_run', 'get_asset', 'get_run',
-      'get_workflow', 'inspect_asset', 'list_presets', 'list_projects', 'list_revisions', 'list_runs', 'read_notes', 'record_review', 'restore_revision', 'resume_run',
-      'start_run', 'update_asset', 'update_project', 'validate_asset',
+      'apply_mix_preset', 'apply_operations', 'balance_mix', 'cancel_run', 'create_asset', 'create_project', 'create_variant', 'create_variant_set', 'export_asset', 'export_sprite',
+      'find_assets', 'find_idioms', 'finish_run', 'get_asset', 'get_feedback', 'get_run', 'get_workflow', 'import_midi', 'import_sample', 'inspect_asset', 'list_presets',
+      'list_projects', 'list_revisions', 'list_runs', 'list_samples', 'listen', 'morph_assets', 'normalize_loudness', 'read_notes', 'read_score', 'record_review',
+      'resolve_feedback', 'restore_revision', 'resume_run', 'save_idiom', 'sfx_search', 'start_run', 'update_asset', 'update_project', 'update_sample', 'validate_asset',
     ]);
+    expect(tools.find(tool => tool.name === 'listen')!.annotations).toMatchObject({ openWorldHint: true });
     expect(tools.find(tool => tool.name === 'get_asset')!.annotations.readOnlyHint).toBe(true);
     expect(tools.find(tool => tool.name === 'apply_operations')!.annotations.readOnlyHint).toBe(false);
     const workflow = await call<{ workflow: string; soundGuide: { version: string; text: string }; patchParameters: string[]; presets: { sfxCategories: string[] } }>(app, 'get_workflow');

@@ -1,7 +1,7 @@
 // Audio output of the editor. One instance per page: sounds are rendered in a worker by the engine the server
 // exports with, short ones are played as a whole, songs are streamed through a worklet so playback survives a
 // background tab and follows edits while it runs.
-import type { AnalysisReport, AudioDocument, MusicDocument, SfxDocument } from '../src/types';
+import type { AnalysisReport, AudioDocument, MusicDocument, SampleData, SfxDocument } from '../src/types';
 import { songTickAt, type StreamInfo } from './playback-helpers';
 import type { WorkerReply, WorkerRequest } from './render-worker';
 
@@ -32,6 +32,8 @@ class Player {
   /** Queue underruns of the current song stream; 0 means gapless so far. */
   underruns = 0;
   analyser: AnalyserNode | null = null;
+  /** Names the project samples the worker renders with; changes whenever they do, '' without samples. */
+  samplesSignature = '';
 
   /** Browsers keep audio silent until the first click or key press. */
   get locked() { return this.context?.state !== 'running'; }
@@ -60,6 +62,17 @@ class Player {
     return worker;
   }
   private post(message: WorkerRequest, transfer: Transferable[] = []) { this.startWorker().postMessage(message, transfer); }
+
+  /**
+   * Hands the project's samples to the worker; every render after this one uses them. The audio moves to the worker,
+   * so the arrays are empty here afterwards. Editors re-render what they show when the signature changes.
+   */
+  setSamples(signature: string, samples: Map<string, SampleData>) {
+    if (signature === this.samplesSignature) return;
+    this.post({ type: 'samples', samples }, [...samples.values()].map(sample => sample.data.buffer as ArrayBuffer));
+    this.samplesSignature = signature;
+    this.changed();
+  }
 
   /** Renders a sound without playing it; the editors draw waveforms from the result. Works before audio is unlocked. */
   render(document: AudioDocument, sampleRate: number): Promise<RenderedSound> {

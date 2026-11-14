@@ -137,6 +137,14 @@ export const SFX_CATEGORY_LABELS: Record<SfxCategory, string> = {
   blip: 'Blip',
   click: msg('Klick'),
   alarm: 'Alarm',
+  footstep: msg('Schritte'),
+  confirm: msg('Bestätigen'),
+  cancel: msg('Abbrechen'),
+  whoosh: 'Whoosh',
+  creature: msg('Kreatur'),
+  glitch: 'Glitch',
+  jingle: 'Jingle',
+  magic: msg('Magie'),
   random: msg('Zufall'),
 };
 

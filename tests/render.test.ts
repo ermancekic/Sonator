@@ -97,7 +97,8 @@ describe('patches', () => {
         if (spec.kind === 'number') { const value = spec.min! + (spec.max! - spec.min!) * random(); node[leaf] = spec.integer ? Math.round(value) : value; }
         else if (spec.kind === 'enum') node[leaf] = spec.options![Math.floor(random() * spec.options!.length)];
         else if (spec.kind === 'boolean') node[leaf] = random() < 0.5;
-        else node[leaf] = Array.from({ length: Math.floor(random() * 5) }, () => Math.round(random() * 48 - 24));
+        else if (spec.kind === 'text') node[leaf] = '';
+        else node[leaf] = Array.from({ length: Math.floor(random() * Math.min(5, spec.maxLength! + 1)) }, () => spec.path === 'arp.steps' ? Math.round(random() * 48 - 24) : spec.min! + (spec.max! - spec.min!) * random());
       }
       const candidate = patch as unknown as Patch;
       // Keep the fuzz fast: long envelopes add time, not coverage.

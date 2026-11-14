@@ -1,0 +1,219 @@
+/* Listening notes in the inspector. Colours come from styles.css. */
+
+.inspector-tabs > .notes-tab {
+  margin-left: auto;
+  padding: 0 4px;
+}
+
+.notes-count {
+  min-width: 17px;
+  padding: 1px 5px;
+  border-radius: 9px;
+  background: #4a3a26;
+  color: var(--amber);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+}
+
+.feedback-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.feedback-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.feedback-form textarea {
+  width: 100%;
+  min-height: 58px;
+  resize: vertical;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.feedback-where-row,
+.feedback-send-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.feedback-position {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--label);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.feedback-position input {
+  width: 54px;
+  height: 26px;
+  padding: 0 4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.feedback-where-row select {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 4px;
+  font-size: 11px;
+}
+
+.feedback-where-row .icon-button,
+.feedback-send-row .icon-button {
+  width: 27px;
+  height: 26px;
+}
+
+.feedback-where-row .icon-button svg,
+.feedback-send-row .icon-button svg {
+  width: 15px;
+  height: 15px;
+}
+
+.feedback-form .form-error {
+  margin: 0;
+  font-size: 11.5px;
+}
+
+.feedback-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feedback-item {
+  padding: 7px 9px;
+  border-left: 2px solid var(--amber);
+  border-radius: 0 6px 6px 0;
+  background: rgb(232 178 112 / 6%);
+  font-size: 12px;
+}
+
+.feedback-item.resolved {
+  border-left-color: var(--green-dim);
+  background: rgb(194 231 155 / 4%);
+}
+
+.feedback-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-2);
+  font-size: 10.5px;
+}
+
+.feedback-meta svg {
+  flex-shrink: 0;
+  color: var(--value);
+}
+
+.feedback-where {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--value);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.feedback-status {
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 15px;
+}
+
+.feedback-status.open {
+  background: #4a3a26;
+  color: var(--amber);
+}
+
+.feedback-status.resolved {
+  background: #2f3d2c;
+  color: var(--green);
+}
+
+.feedback-meta time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.feedback-text {
+  margin: 5px 0 0;
+  color: var(--text-body);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.feedback-item.resolved .feedback-text {
+  color: var(--muted);
+}
+
+.feedback-resolution {
+  margin: 5px 0 0;
+  padding-left: 7px;
+  border-left: 2px solid var(--line-group);
+  color: var(--muted);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.feedback-resolution b {
+  margin-right: 4px;
+  color: var(--green-dim);
+  font-weight: 600;
+}
+
+.feedback-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  min-height: 22px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.feedback-actions .link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.feedback-actions .icon-button {
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  color: var(--faint);
+}
+
+.feedback-actions .icon-button svg {
+  width: 13px;
+  height: 13px;
+}
+
+.compact-details.feedback-resolved > summary {
+  justify-content: flex-start;
+}
+
+.feedback-resolved .feedback-list {
+  margin-top: 8px;
+}

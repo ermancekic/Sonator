@@ -1,12 +1,21 @@
-// Browser-safe analysis of a song: what the notes say (harmony, key, clashes, density) joined with what the render
-// says (energy per bar, level and spectrum per track, the loop seam). Text an agent can reason about without hearing.
+// Browser-safe analysis of a song: what the notes say (harmony, key, clashes, density, the plan, the critic) joined with
+// what the render says (energy per bar, level and spectrum per track, audibility, the loop seam). Text an agent can
+// reason about without hearing.
 import { gainToDb, round } from './dsp/math.js';
-import { barRanges, flattenTrack, ticksPerBar, type TimelineNote } from './music.js';
+import { critique } from './critic.js';
+import { barRanges } from './music.js';
 import { hasPitch } from './patch.js';
-import { CHORD_TONE_SHARE, nameChord, noteName, scalePitchClasses, usesFlats } from './theory.js';
-import { PPQ, type AnalysisReport, type Issue, type MusicDocument, type SynthTrack, type Track, type TrackStats } from './types.js';
+import { chordTimeline, flattenTrack, ticksPerBar, type ChordSpan, type TimelineNote } from './timeline.js';
+import { CHORD_TONE_SHARE, nameChord, noteName, parseNote, romanNumeral, scalePitchClasses, usesFlats, type ParsedChord } from './theory.js';
+import { PPQ, type AnalysisReport, type Issue, type MusicDocument, type PlanReport, type SynthTrack, type Track, type TrackStats } from './types.js';
 
-export interface StemLevel { id: string; peakDb: number; rmsDb: number; centroidHz: number; bandsDb: number[] }
+export interface StemLevel { id: string; peakDb: number; rmsDb: number; centroidHz: number; bandsDb: number[]; sharpness?: number | null }
+/** The render around the loop seam as it plays when looping: `at` is the frame where the loop jumps back. */
+export interface SeamAudio { left: Float32Array; right: Float32Array; at: number }
+export interface SongExtras {
+  seam?: SeamAudio;
+  audibility?: { id: string; audibilityPct: number; maskedBy: string | null }[];
+}
 type MusicReport = NonNullable<AnalysisReport['music']>;
 
 const MAX_LISTED = 24;
@@ -14,37 +23,42 @@ const MAX_LISTED = 24;
 /** Tracks whose notes carry harmony: synths with a tonal oscillator. Drums and noise textures only add colour. */
 const tonal = (track: Track): track is SynthTrack => track.kind === 'synth' && hasPitch(track.patch);
 
+/** What sounds between two ticks: a weight per pitch class, the bass note, and how many classes carry weight. */
+function soundWindow(notes: TimelineNote[], from: number, to: number) {
+  const weights = new Float64Array(12);
+  const byPitch = new Map<number, { ticks: number; first: number }>();
+  for (const note of notes) {
+    const overlap = Math.min(note.start + note.length, to) - Math.max(note.start, from);
+    if (overlap <= 0) continue;
+    weights[note.pitch % 12] += overlap * (0.5 + note.velocity / 254);
+    const entry = byPitch.get(note.pitch);
+    if (entry) entry.ticks += overlap; else byPitch.set(note.pitch, { ticks: overlap, first: Math.max(note.start, from) });
+  }
+  // The bass is what sounds longest in the lowest octave (the earlier note on a tie), so a passing low note does
+  // not rename the chord.
+  let bass: number | null = null, longest = 0, first = Infinity;
+  if (byPitch.size) {
+    const floor = Math.min(...byPitch.keys());
+    for (const [pitch, entry] of byPitch) {
+      if (pitch >= floor + 12) continue;
+      if (entry.ticks > longest || (entry.ticks === longest && entry.first < first)) { longest = entry.ticks; first = entry.first; bass = pitch; }
+    }
+  }
+  let total = 0, classes = 0;
+  for (const weight of weights) total += weight;
+  for (const weight of weights) if (total > 0 && weight / total >= CHORD_TONE_SHARE) classes++;
+  return { weights, bass, total, classes };
+}
+
+/** The pitched notes of all audible tracks, as they sound. */
+const harmonyNotes = (doc: MusicDocument, spans: ChordSpan[]) => doc.tracks.filter(track => !track.muted && tonal(track)).flatMap(track => flattenTrack(doc, track, spans));
+
 /** The chord of every bar, from the notes of all audible pitched tracks weighted by how long they sound in the bar. */
 export function chordsPerBar(doc: MusicDocument): string[] {
   const barTicks = ticksPerBar(doc);
   const flats = usesFlats(doc.key.tonic, doc.key.scale);
-  const notes = doc.tracks.filter(track => !track.muted && tonal(track)).flatMap(track => flattenTrack(doc, track));
-  // What sounds between two ticks: a weight per pitch class, and per pitch how long it sounds and when it first starts.
-  const window = (from: number, to: number) => {
-    const weights = new Float64Array(12);
-    const byPitch = new Map<number, { ticks: number; first: number }>();
-    for (const note of notes) {
-      const overlap = Math.min(note.start + note.length, to) - Math.max(note.start, from);
-      if (overlap <= 0) continue;
-      weights[note.pitch % 12] += overlap * (0.5 + note.velocity / 254);
-      const entry = byPitch.get(note.pitch);
-      if (entry) entry.ticks += overlap; else byPitch.set(note.pitch, { ticks: overlap, first: Math.max(note.start, from) });
-    }
-    // The bass is what sounds longest in the lowest octave (the earlier note on a tie), so a passing low note does
-    // not rename the chord.
-    let bass: number | null = null, longest = 0, first = Infinity;
-    if (byPitch.size) {
-      const floor = Math.min(...byPitch.keys());
-      for (const [pitch, entry] of byPitch) {
-        if (pitch >= floor + 12) continue;
-        if (entry.ticks > longest || (entry.ticks === longest && entry.first < first)) { longest = entry.ticks; first = entry.first; bass = pitch; }
-      }
-    }
-    let total = 0, classes = 0;
-    for (const weight of weights) total += weight;
-    for (const weight of weights) if (total > 0 && weight / total >= CHORD_TONE_SHARE) classes++;
-    return { name: nameChord(weights, bass, flats), classes };
-  };
+  const notes = harmonyNotes(doc, chordTimeline(doc));
+  const window = (from: number, to: number) => { const sound = soundWindow(notes, from, to); return { name: nameChord(sound.weights, sound.bass, flats), classes: sound.classes }; };
   const halves = doc.timeSignature[0] % 2 === 0;
   return Array.from({ length: doc.bars }, (_, bar) => {
     const from = bar * barTicks, to = from + barTicks;
@@ -57,6 +71,68 @@ export function chordsPerBar(doc: MusicDocument): string[] {
   });
 }
 
+/**
+ * Whether what sounds plays the planned chord: its root carries weight, its chord tones carry most of what sounds,
+ * and the opposite third (major against minor) does not outweigh its own.
+ */
+function playsChord(sound: ReturnType<typeof soundWindow>, chord: ParsedChord): boolean {
+  if (sound.total <= 0) return true;
+  const share = (pc: number) => sound.weights[((pc % 12) + 12) % 12] / sound.total;
+  const tones = new Set(chord.intervals.map(interval => (chord.root + interval) % 12));
+  let covered = 0;
+  for (const pc of tones) covered += share(pc);
+  if (share(chord.root) < 0.08 && share(chord.bass) < 0.08) return false;
+  if (chord.third === 3 || chord.third === 4) {
+    const own = share(chord.root + chord.third), other = share(chord.root + (chord.third === 3 ? 4 : 3));
+    if (other > own && other >= CHORD_TONE_SHARE) return false;
+  }
+  return covered >= 0.55;
+}
+
+/** Where the song departs from its plan: chords that are not played, the level of every section, registers left. */
+function planReport(doc: MusicDocument, spans: ChordSpan[], timelines: Map<string, TimelineNote[]>, energyDb: number[]): { plan: PlanReport; issues: Issue[]; flagged: number[] } {
+  const issues: Issue[] = [];
+  const flats = usesFlats(doc.key.tonic, doc.key.scale);
+  const notes = harmonyNotes(doc, spans);
+  const chords: PlanReport['chords'] = [];
+  for (const span of spans) {
+    if (!span.chord) continue;
+    const sound = soundWindow(notes, span.start, span.end);
+    if (sound.total <= 0 || playsChord(sound, span.chord)) continue;
+    chords.push({ bar: span.bar, beat: span.beat, planned: span.symbol === span.chord.name ? span.symbol : `${span.symbol} (${span.chord.name})`, heard: nameChord(sound.weights, sound.bass, flats) });
+  }
+  const sections = (doc.plan?.sections ?? []).map(section => {
+    const values = energyDb.slice(section.from - 1, section.to).filter(db => db > -150);
+    // Average the power, not the decibels.
+    const level = values.length ? 10 * Math.log10(values.reduce((sum, db) => sum + 10 ** (db / 10), 0) / values.length) : -200;
+    return { name: section.name, from: section.from, to: section.to, ...(section.energy !== undefined ? { energy: section.energy } : {}), energyDb: round(level, 1) };
+  });
+  const contradictions: string[] = [];
+  for (const a of sections) for (const b of sections) {
+    if (a.energy === undefined || b.energy === undefined || a.energy >= b.energy) continue;
+    if (a.energyDb >= b.energyDb - 0.5) contradictions.push(`${b.name} (energy ${b.energy}, ${b.energyDb} dB) is not louder than ${a.name} (energy ${a.energy}, ${a.energyDb} dB)`);
+  }
+  if (contradictions.length) issues.push({ code: 'PLAN_ENERGY', severity: 'warning', message: `The levels do not follow the planned energy: ${contradictions.slice(0, 3).join('; ')}. Add or remove parts, raise velocities or automate the volume.` });
+  const registers: PlanReport['registers'] = [];
+  for (const role of doc.plan?.roles ?? []) {
+    const low = role.low ? parseNote(role.low) : null, high = role.high ? parseNote(role.high) : null;
+    const track = timelines.get(role.trackId);
+    if ((low === null && high === null) || !track?.length) continue;
+    const outside = track.filter(note => (low !== null && note.pitch < low) || (high !== null && note.pitch > high));
+    if (!outside.length) continue;
+    const pitches = track.map(note => note.pitch);
+    registers.push({
+      trackId: role.trackId, role: role.role, planned: [role.low ?? '', role.high ?? ''],
+      actual: [noteName(Math.min(...pitches), flats), noteName(Math.max(...pitches), flats)], outside: outside.length,
+    });
+  }
+  const plannedText = ([low, high]: [string, string]) => low && high ? `${low}-${high}` : low ? `from ${low}` : `up to ${high}`;
+  if (registers.length) issues.push({ code: 'PLAN_REGISTER', severity: 'warning', message: `Tracks leave their planned register: ${registers.map(entry => `${entry.trackId} plays ${entry.actual.join('-')} (plan ${plannedText(entry.planned)}, ${entry.outside} notes outside)`).join('; ')}.` });
+  if (chords.length) issues.push({ code: 'PLAN_CHORD', severity: 'warning', message: `${chords.length} planned chord(s) are not what the notes play, the first in bar ${chords[0].bar} (${chords[0].planned}, heard ${chords[0].heard}). Fix the notes, or the chord track if the plan changed.` });
+  const flagged = chords.map(entry => entry.bar);
+  return { plan: { chords: chords.slice(0, MAX_LISTED), sections, registers }, issues, flagged };
+}
+
 function polyphony(notes: TimelineNote[]): number {
   const edges: [number, number][] = [];
   for (const note of notes) { edges.push([note.start, 1], [note.start + note.length, -1]); }
@@ -66,12 +142,55 @@ function polyphony(notes: TimelineNote[]): number {
   return max;
 }
 
-/** The music part of an analysis report, plus the issues it implies. energy is measured on the rendered mix. */
-export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right: Float32Array; sampleRate: number }, stems: StemLevel[]): { music: MusicReport; issues: Issue[] } {
+/** RMS level in dB of a window of a stereo signal. */
+function windowDb(left: Float32Array, right: Float32Array, from: number, frames: number): number {
+  let sum = 0, count = 0;
+  for (let i = Math.max(0, from); i < Math.min(left.length, from + frames); i++) { sum += (left[i] * left[i] + right[i] * right[i]) * 0.5; count++; }
+  return Math.max(-90, gainToDb(Math.sqrt(sum / Math.max(1, count))));
+}
+
+/** The loop seam as it plays: the level step, how big the song's own steps between bars are, and whether it clicks. */
+function measureSeam(doc: MusicDocument, mix: { left: Float32Array; right: Float32Array; sampleRate: number }, framesPerBar: number, seam?: SeamAudio): NonNullable<MusicReport['loopSeam']> {
+  const window = Math.round(0.03 * mix.sampleRate);
+  const steps: number[] = [];
+  // The steps between neighbouring bars inside the loop region: what the music itself already does.
+  for (let bar = doc.loop!.from; bar < doc.loop!.to; bar++) {
+    const at = Math.round(bar * framesPerBar);
+    const before = windowDb(mix.left, mix.right, at - window, window), after = windowDb(mix.left, mix.right, at, window);
+    if (before > -60 || after > -60) steps.push(Math.abs(after - before));
+  }
+  steps.sort((a, b) => a - b);
+  const typicalJumpDb = steps.length ? round(steps[Math.floor(steps.length / 2)], 1) : 0;
+  const largest = steps.length ? steps[steps.length - 1] : 0;
+  let jumpDb: number, before: number, clickDb = 0;
+  if (seam) {
+    before = windowDb(seam.left, seam.right, seam.at - window, window);
+    jumpDb = round(windowDb(seam.left, seam.right, seam.at, window) - before, 1);
+    // A click is a sample step at the seam bigger than every step of the music around it (attacks of notes included).
+    const step = (i: number) => Math.max(Math.abs(seam.left[i] - seam.left[i - 1]), Math.abs(seam.right[i] - seam.right[i - 1]));
+    let around = 0;
+    for (let i = Math.max(1, seam.at - window * 3); i < Math.min(seam.left.length, seam.at + window * 3); i++) if (Math.abs(i - seam.at) > 8) around = Math.max(around, step(i));
+    let atSeam = 0;
+    for (let i = Math.max(1, seam.at - 2); i <= Math.min(seam.left.length - 1, seam.at + 2); i++) atSeam = Math.max(atSeam, step(i));
+    clickDb = around > 1e-6 && atSeam > 0.02 ? round(Math.max(0, gainToDb(atSeam / around)), 1) : 0;
+  } else {
+    const start = Math.round((doc.loop!.from - 1) * framesPerBar), end = Math.min(mix.left.length, Math.round(doc.loop!.to * framesPerBar));
+    before = windowDb(mix.left, mix.right, end - window, window);
+    jumpDb = round(windowDb(mix.left, mix.right, start, window) - before, 1);
+  }
+  // A seam is fine when it does not click and its step is no bigger than the loop's own biggest steps between bars
+  // (at least 9 dB, never more than 18 dB).
+  const ok = clickDb < 6 && (before < -50 || Math.abs(jumpDb) <= Math.max(9, Math.min(18, largest + 3)));
+  return { jumpDb, ok, typicalJumpDb, clickDb };
+}
+
+/** The music part of an analysis report, plus the issues it implies. Energy and levels are measured on the render. */
+export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right: Float32Array; sampleRate: number }, stems: StemLevel[], extras: SongExtras = {}): { music: MusicReport; issues: Issue[]; flagged: number[] } {
   const barTicks = ticksPerBar(doc);
   const flats = usesFlats(doc.key.tonic, doc.key.scale);
   const framesPerBar = 60 / doc.bpm * 4 * doc.timeSignature[0] / doc.timeSignature[1] * mix.sampleRate;
   const issues: Issue[] = [];
+  const spans = chordTimeline(doc);
 
   const energyDb: number[] = [];
   for (let bar = 0; bar < doc.bars; bar++) {
@@ -83,7 +202,7 @@ export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right
 
   const scale = scalePitchClasses(doc.key.tonic, doc.key.scale);
   const audible = doc.tracks.filter(track => !track.muted);
-  const timelines = new Map(audible.map(track => [track.id, flattenTrack(doc, track)]));
+  const timelines = new Map(audible.map(track => [track.id, flattenTrack(doc, track, spans)]));
   let inKey = 0, pitched = 0;
   const outOfKey: MusicReport['outOfKey'] = [];
   for (const track of audible) {
@@ -135,22 +254,17 @@ export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right
       maxPolyphony: track.kind === 'synth' ? polyphony(notes) : 0,
       peakDb: level?.peakDb ?? -200, rmsDb: level?.rmsDb ?? -200, centroidHz: level?.centroidHz ?? 0, bandsDb: level?.bandsDb ?? [],
       activeBars: barRanges(bars),
+      ...(level?.sharpness !== undefined ? { sharpness: level.sharpness } : {}),
     };
   });
 
-  let loopSeam: MusicReport['loopSeam'] = null;
-  if (doc.loop) {
-    const window = Math.round(0.03 * mix.sampleRate);
-    const start = Math.round((doc.loop.from - 1) * framesPerBar), end = Math.min(mix.left.length, Math.round(doc.loop.to * framesPerBar));
-    const level = (from: number) => {
-      let sum = 0;
-      for (let i = Math.max(0, from); i < Math.min(mix.left.length, from + window); i++) sum += (mix.left[i] * mix.left[i] + mix.right[i] * mix.right[i]) * 0.5;
-      return gainToDb(Math.sqrt(sum / window));
-    };
-    const before = Math.max(-90, level(end - window)), after = Math.max(-90, level(start));
-    const jumpDb = round(after - before, 1);
-    loopSeam = { jumpDb, ok: Math.abs(jumpDb) <= 18 || before < -50 };
-    if (!loopSeam.ok) issues.push({ code: 'LOOP_SEAM', severity: 'warning', message: `The level jumps by ${jumpDb} dB where bar ${doc.loop.to} loops back to bar ${doc.loop.from}. Let the last bar lead into the first, or end and start at a similar intensity.` });
+  const chords = chordsPerBar(doc);
+  const romans = chords.map(name => name.split(' ').map(part => romanNumeral(part, doc.key)).join(' '));
+  const loopSeam = doc.loop ? measureSeam(doc, mix, framesPerBar, extras.seam) : null;
+  if (loopSeam && !loopSeam.ok) {
+    issues.push(loopSeam.clickDb !== undefined && loopSeam.clickDb >= 6
+      ? { code: 'LOOP_CLICK', severity: 'warning', message: `The loop seam clicks: where bar ${doc.loop!.to} jumps back to bar ${doc.loop!.from} the waveform steps ${loopSeam.clickDb} dB more than anywhere around it. Let notes end before the seam or soften attacks there.` }
+      : { code: 'LOOP_SEAM', severity: 'warning', message: `The level jumps by ${loopSeam.jumpDb} dB where bar ${doc.loop!.to} loops back to bar ${doc.loop!.from}, more than the steps between bars inside the loop (median ${loopSeam.typicalJumpDb} dB). Let the last bar lead into the first, or end and start at a similar intensity.` });
   }
 
   if (pitched > 0 && inKeyPct < 85) issues.push({ code: 'OUT_OF_KEY', severity: 'warning', message: `${100 - inKeyPct} % of the notes lie outside ${doc.key.tonic} ${doc.key.scale}. Check outOfKey, or set the key the song is really in with song_settings.` });
@@ -161,5 +275,27 @@ export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right
   const quiet = tracks.filter(track => track.notes > 0 && track.rmsDb < -45);
   for (const track of quiet) issues.push({ code: 'TRACK_QUIET', severity: 'warning', trackId: track.id, message: `Track ${track.id} plays ${track.notes} notes but reaches only ${track.rmsDb} dB RMS; it will hardly be heard. Raise its volume or check its patch.` });
 
-  return { music: { chords: chordsPerBar(doc), energyDb, inKeyPct, outOfKey, clashes, tracks, loopSeam }, issues };
+  const music: MusicReport = { chords, romans, energyDb, inKeyPct, outOfKey, clashes, tracks, loopSeam };
+  let flagged: number[] = [];
+  if (spans.length || doc.plan) {
+    const plan = planReport(doc, spans, timelines, energyDb);
+    music.plan = plan.plan; issues.push(...plan.issues); flagged = plan.flagged;
+  }
+  const critic = critique({ doc, timelines, tonal, spans, heard: chords, stems, energyDb });
+  music.critic = critic;
+  if (extras.audibility) {
+    music.audibility = extras.audibility;
+    const roles = new Map((critic.metrics.roles as string).split(', ').filter(Boolean).map(entry => entry.split('=') as [string, string]));
+    for (const entry of extras.audibility) {
+      const role = roles.get(entry.id);
+      if (!role || !['melody', 'counter', 'arp', 'bass'].includes(role) || entry.audibilityPct >= 25) continue;
+      issues.push({ code: 'TRACK_MASKED', severity: 'warning', trackId: entry.id, message: `Track ${entry.id} (${role}) stays audible above the rest of the mix in only ${entry.audibilityPct} % of its sound${entry.maskedBy ? `; ${entry.maskedBy} covers it in the same bands` : ''}. Raise it, cut the masking track's band with set_inserts eq, or move one of them by an octave.` });
+    }
+  }
+  for (const track of tracks) {
+    if (track.sharpness !== undefined && track.sharpness !== null && track.sharpness > 3 && track.rmsDb > -40 && !track.unpitched && audible.find(entry => entry.id === track.id)?.kind === 'synth') {
+      issues.push({ code: 'TRACK_HARSH', severity: 'warning', trackId: track.id, message: `Track ${track.id} measures ${track.sharpness} acum of sharpness, sharper than white noise; it is likely to sound harsh. Lower its filter cutoff, cut highs with set_inserts eq, or choose a softer waveform.` });
+    }
+  }
+  return { music, issues, flagged };
 }

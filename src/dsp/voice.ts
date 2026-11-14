@@ -1,17 +1,20 @@
 // Browser-safe. One Voice renders one note of a Patch; a Channel owns the voices of one patch plus its output effects.
 // Hot paths use numeric fields and typed arrays only and never allocate.
-import type { Adsr, Patch, Sends, Wave } from '../types.js';
-import { Chorus, drive } from './effects.js';
+import type { Adsr, Patch, SampleData, Sends, Wave } from '../types.js';
+import { Chorus, Phaser, drive } from './effects.js';
 import { TAU, cos, dbToGain, exp, midiToHz, mixSeed, pow, sin, tan } from './math.js';
 
 /** Frames per control update. Pitch and filter move in straight lines between updates. */
 export const QUANTUM = 32;
 const FLOOR = 1e-4; // -80 dB: a releasing voice below this is done
 const KILL_SECONDS = 0.005;
+const VIBRATO_HZ = 5.5;
+const VIBRATO_FADE = 0.15;
 
-const WAVE_ID: Record<Wave, number> = { sine: 0, triangle: 1, saw: 2, square: 3, noise: 4, pink: 5, lfsr: 6 };
+const WAVE_ID: Record<Wave, number> = { sine: 0, triangle: 1, saw: 2, square: 3, noise: 4, pink: 5, lfsr: 6, table: 7, sample: 8 };
 const LFO_ID = { sine: 0, triangle: 1, square: 2, random: 3 } as const;
 const FILTER_ID = { off: 0, lp: 1, hp: 2, bp: 3 } as const;
+const NO_TABLE = new Float32Array([0]);
 
 function blep(t: number, dt: number): number {
   if (t < dt) { t /= dt; return t + t - t * t - 1; }
@@ -39,6 +42,20 @@ export function voiceSeconds(amp: Adsr, gate: number): number {
   return level <= floor ? gate : gate + amp.release * Math.log(level / floor) / 6.9;
 }
 
+/** Song-level modulation a channel applies to all of its voices: automated pitch and cutoff offsets in semitones. */
+export interface ChannelModulation { pitch: number; cutoff: number }
+/** How a note is played: slide in from the previous note, vibrato depth and bend in semitones. */
+export interface NoteArticulation { glide?: boolean; vib?: number; bend?: number }
+
+/** The step of a tracker macro of `length` steps at time t of a note held for gateTime seconds. */
+function macroStep(seq: Patch['seq'], length: number, t: number, gateTime: number): number {
+  if (seq.release >= 0 && t >= gateTime) return Math.min(length - 1, Math.min(seq.release, length - 1) + Math.floor((t - gateTime) * seq.rate));
+  const step = Math.floor(t * seq.rate);
+  if (step < length) return step;
+  if (seq.loop >= 0 && seq.loop < length) return seq.loop + (step - seq.loop) % (length - seq.loop);
+  return length - 1;
+}
+
 export class Voice {
   active = false;
   /** Fading out because the channel needed its slot. */
@@ -47,11 +64,15 @@ export class Voice {
   order = 0;
 
   private patch!: Patch;
+  private mod: ChannelModulation = { pitch: 0, cutoff: 0 };
   private wave1 = 0; private wave2 = 0; private lfoShape = 0; private filterType = 0;
   private pitch = 60;
   private amplitude = 1;
   private age = 0;
   private gate = 0;
+  // articulation: glide start pitch, start age and length in frames; vibrato and bend depth
+  private glideFrom = 60; private glideStart = 0; private glideFrames = 0;
+  private vib = 0; private bend = 0;
   // amp envelope
   private env = 0; private stage = 0; private attackInc = 0; private decayCoef = 0; private releaseCoef = 0; private sustain = 0;
   // oscillators
@@ -59,6 +80,9 @@ export class Voice {
   private noise1 = 1; private noise2 = 1;
   private pink1a = 0; private pink1b = 0; private pink1c = 0; private pink2a = 0; private pink2b = 0; private pink2c = 0;
   private lfsr1 = 1; private lfsr2 = 1; private lfsrPhase1 = 0; private lfsrPhase2 = 0; private lfsrOut1 = 1; private lfsrOut2 = 1;
+  private table1: Float32Array = NO_TABLE; private table2: Float32Array = NO_TABLE;
+  private sample1: SampleData | null = null; private sample2: SampleData | null = null;
+  private position1 = 0; private position2 = 0;
   // filter
   private g = 0; private k = 1; private ic1 = 0; private ic2 = 0;
   // lfo
@@ -67,13 +91,16 @@ export class Voice {
 
   constructor(private readonly sampleRate: number) {}
 
-  start(patch: Patch, pitch: number, velocity: number, gateFrames: number, seed: number, order: number) {
+  start(patch: Patch, pitch: number, velocity: number, gateFrames: number, seed: number, order: number, sources: { mod?: ChannelModulation; table1?: Float32Array; table2?: Float32Array; sample1?: SampleData | null; sample2?: SampleData | null; articulation?: NoteArticulation } = {}) {
     const sr = this.sampleRate;
     this.patch = patch;
+    this.mod = sources.mod ?? { pitch: 0, cutoff: 0 };
     this.active = true; this.killed = false; this.order = order;
     this.wave1 = WAVE_ID[patch.osc1.wave]; this.wave2 = WAVE_ID[patch.osc2.wave];
     this.lfoShape = LFO_ID[patch.lfo.shape]; this.filterType = FILTER_ID[patch.filter.type];
     this.pitch = pitch;
+    this.glideFrom = pitch; this.glideStart = 0; this.glideFrames = 0;
+    this.vib = sources.articulation?.vib ?? 0; this.bend = sources.articulation?.bend ?? 0;
     const v = velocity / 127;
     this.amplitude = v * Math.sqrt(v);
     this.age = 0;
@@ -88,12 +115,35 @@ export class Voice {
     this.noise1 = (seed | 1) >>> 0; this.noise2 = (mixSeed(seed, 2) | 1) >>> 0;
     this.pink1a = this.pink1b = this.pink1c = this.pink2a = this.pink2b = this.pink2c = 0;
     this.lfsr1 = 1; this.lfsr2 = 1; this.lfsrPhase1 = 0; this.lfsrPhase2 = 0; this.lfsrOut1 = 1; this.lfsrOut2 = 1;
+    this.table1 = sources.table1 ?? NO_TABLE; this.table2 = sources.table2 ?? NO_TABLE;
+    this.sample1 = sources.sample1 ?? null; this.sample2 = sources.sample2 ?? null;
+    this.position1 = 0; this.position2 = 0;
     this.ic1 = 0; this.ic2 = 0;
     this.k = 1 / (0.707 * pow(35, patch.filter.resonance));
     this.lfoSeed = mixSeed(seed, 3); this.lfoRandomStep = -1; this.lfoRandom = 0;
     this.control(0);
     this.inc1 = this.targetInc1; this.inc2 = this.targetInc2; this.g = this.targetG;
     this.duty1 = this.targetDuty1; this.duty2 = this.targetDuty2; this.tremolo = this.targetTremolo;
+  }
+
+  /** Starts a slide from `from` (semitones) to the voice's pitch over `frames`; used by glides without a sounding voice. */
+  slideFrom(from: number, frames: number) { this.glideFrom = from; this.glideStart = this.age; this.glideFrames = Math.max(1, frames); }
+
+  /** The pitch the voice plays right now, glide included, in semitones. */
+  private basePitch(ageFrames: number): number {
+    if (this.glideFrames <= 0) return this.pitch;
+    const progress = Math.min(1, Math.max(0, (ageFrames - this.glideStart) / this.glideFrames));
+    return this.glideFrom + (this.pitch - this.glideFrom) * progress;
+  }
+
+  /** Legato: the sounding note glides to a new pitch without restarting its envelope, and is held for gateFrames more. */
+  legato(pitch: number, gateFrames: number, glideFrames: number, articulation?: NoteArticulation) {
+    this.glideFrom = this.basePitch(this.age);
+    this.glideStart = this.age; this.glideFrames = Math.max(1, glideFrames);
+    this.pitch = pitch;
+    this.gate = this.age + Math.max(1, gateFrames);
+    this.vib = articulation?.vib ?? 0; this.bend = articulation?.bend ?? 0;
+    if (this.stage === 2 && !this.killed) this.stage = 1;
   }
 
   /** Fast fade-out, used when a newer note takes the slot or a drum chokes another. */
@@ -110,7 +160,7 @@ export class Voice {
   private control(ageFrames: number) {
     const { patch } = this; const sr = this.sampleRate;
     const t = ageFrames / sr;
-    const { lfo, arp, pitchEnv, filter } = patch;
+    const { lfo, arp, pitchEnv, filter, seq } = patch;
     // LFO
     let lfoValue = 0;
     if (lfo.pitch !== 0 || lfo.amp !== 0 || lfo.cutoff !== 0 || lfo.duty !== 0) {
@@ -131,23 +181,35 @@ export class Voice {
       }
     }
     // Pitch in semitones
-    let semis = this.pitch + lfo.pitch * lfoValue;
-    if (pitchEnv.amount !== 0 && t < pitchEnv.time) { const rest = 1 - t / pitchEnv.time; semis += pitchEnv.amount * rest * rest; }
+    let semis = this.basePitch(ageFrames) + lfo.pitch * lfoValue + this.mod.pitch;
+    if (this.bend !== 0) semis += this.bend * Math.min(1, ageFrames / this.gate);
+    if (this.vib > 0) semis += this.vib * Math.min(1, t / VIBRATO_FADE) * sin(TAU * VIBRATO_HZ * t);
+    if (pitchEnv.amount !== 0 || pitchEnv.target !== 0) {
+      const local = pitchEnv.repeat > 0 ? t % (1 / pitchEnv.repeat) : t;
+      if (local < pitchEnv.time) {
+        const rest = 1 - local / pitchEnv.time;
+        semis += pitchEnv.target + (pitchEnv.amount - pitchEnv.target) * (pitchEnv.curve === 2 ? rest * rest : pow(rest, pitchEnv.curve));
+      } else semis += pitchEnv.target;
+    }
     if (arp.steps.length) {
       const step = Math.floor(t * arp.rate);
       semis += arp.steps[arp.loop ? step % arp.steps.length : Math.min(step, arp.steps.length - 1)];
     }
+    const gateTime = this.gate / sr;
+    if (seq.pitch.length) semis += seq.pitch[macroStep(seq, seq.pitch.length, t, gateTime)];
     const nyquist = sr * 0.49;
     this.targetInc1 = Math.min(nyquist, midiToHz(semis + patch.osc1.semi + patch.osc1.detune / 100)) / sr;
     this.targetInc2 = Math.min(nyquist, midiToHz(semis + patch.osc2.semi + patch.osc2.detune / 100)) / sr;
     const dutyOffset = lfo.duty * lfoValue;
-    this.targetDuty1 = Math.min(0.95, Math.max(0.05, patch.osc1.duty + dutyOffset));
-    this.targetDuty2 = Math.min(0.95, Math.max(0.05, patch.osc2.duty + dutyOffset));
-    this.targetTremolo = 1 - lfo.amp * (0.5 - 0.5 * lfoValue);
+    const duty1 = seq.duty.length ? seq.duty[macroStep(seq, seq.duty.length, t, gateTime)] : patch.osc1.duty;
+    const duty2 = seq.duty.length ? seq.duty[macroStep(seq, seq.duty.length, t, gateTime)] : patch.osc2.duty;
+    this.targetDuty1 = Math.min(0.95, Math.max(0.05, duty1 + dutyOffset));
+    this.targetDuty2 = Math.min(0.95, Math.max(0.05, duty2 + dutyOffset));
+    this.targetTremolo = (1 - lfo.amp * (0.5 - 0.5 * lfoValue)) * (seq.volume.length ? seq.volume[macroStep(seq, seq.volume.length, t, gateTime)] : 1);
     if (this.filterType !== 0) {
-      const gateTime = this.killed ? Math.min(this.gate, ageFrames) / sr : this.gate / sr;
-      const envelope = filter.envAmount !== 0 ? adsrLevel(filter.env, t, gateTime) : 0;
-      const offset = filter.envAmount * envelope + filter.keyTrack * (semis - 60) + lfo.cutoff * lfoValue;
+      const filterGate = this.killed ? Math.min(this.gate, ageFrames) / sr : gateTime;
+      const envelope = filter.envAmount !== 0 ? adsrLevel(filter.env, t, filterGate) : 0;
+      const offset = filter.envAmount * envelope + filter.keyTrack * (semis - 60) + lfo.cutoff * lfoValue + this.mod.cutoff;
       const cutoff = Math.min(sr * 0.45, Math.max(20, filter.cutoff * pow(2, offset / 12)));
       this.targetG = tan(Math.PI * cutoff / sr);
     }
@@ -164,9 +226,12 @@ export class Voice {
     const level1 = patch.osc1.level, level2 = patch.osc2.level;
     const fm = patch.fm / TAU;
     const useOsc2 = level2 > 0 || fm > 0;
-    const { wave1, wave2, filterType, k, gate, attackInc, decayCoef, sustain, amplitude } = this;
-    let { age, env, stage, releaseCoef, phase1, phase2, inc1, inc2, duty1, duty2, g, ic1, ic2, tremolo } = this;
+    const { wave1, wave2, filterType, k, gate, attackInc, decayCoef, sustain, amplitude, table1, table2, sample1, sample2 } = this;
+    let { age, env, stage, releaseCoef, phase1, phase2, inc1, inc2, duty1, duty2, g, ic1, ic2, tremolo, position1, position2 } = this;
     let { noise1, noise2, pink1a, pink1b, pink1c, pink2a, pink2b, pink2c, lfsr1, lfsr2, lfsrPhase1, lfsrPhase2, lfsrOut1, lfsrOut2 } = this;
+    // A sample advances by its own rate: played at its root note it moves one recorded frame per recorded frame.
+    const speed1 = sample1 ? sample1.sampleRate / midiToHz(sample1.root) : 0;
+    const speed2 = sample2 ? sample2.sampleRate / midiToHz(sample2.root) : 0;
 
     for (let i = 0; i < count; i++) {
       if (age === gate && stage < 2) stage = 2;
@@ -182,6 +247,15 @@ export class Voice {
         else if (wave2 === 3) {
           let shifted = phase2 + 1 - duty2; if (shifted >= 1) shifted -= 1;
           o2 = (phase2 < duty2 ? 1 : -1) + blep(phase2, inc2) - blep(shifted, inc2) - (2 * duty2 - 1);
+        } else if (wave2 === 7) o2 = table2[Math.floor(phase2 * table2.length)];
+        else if (wave2 === 8) {
+          if (sample2) {
+            const data = sample2.data;
+            if (sample2.loopEnd > sample2.loopStart && position2 >= sample2.loopEnd) position2 -= sample2.loopEnd - sample2.loopStart;
+            const index = Math.floor(position2);
+            o2 = index + 1 < data.length ? data[index] + (data[index + 1] - data[index]) * (position2 - index) : 0;
+            position2 += inc2 * speed2;
+          }
         } else if (wave2 === 6) {
           lfsrPhase2 += inc2 * 16;
           while (lfsrPhase2 >= 1) { lfsrPhase2 -= 1; const bit = (lfsr2 ^ (lfsr2 >> 1)) & 1; lfsr2 = (lfsr2 >> 1) | (bit << 14); lfsrOut2 = lfsr2 & 1 ? 1 : -1; }
@@ -199,7 +273,7 @@ export class Voice {
       }
 
       let o1: number;
-      if (wave1 >= 4) {
+      if (wave1 === 4 || wave1 === 5 || wave1 === 6) {
         if (wave1 === 6) {
           lfsrPhase1 += inc1 * 16;
           while (lfsrPhase1 >= 1) { lfsrPhase1 -= 1; const bit = (lfsr1 ^ (lfsr1 >> 1)) & 1; lfsr1 = (lfsr1 >> 1) | (bit << 14); lfsrOut1 = lfsr1 & 1 ? 1 : -1; }
@@ -213,12 +287,22 @@ export class Voice {
             o1 = (pink1a + pink1b + pink1c + white * 0.1848) * 0.22;
           }
         }
+      } else if (wave1 === 8) {
+        o1 = 0;
+        if (sample1) {
+          const data = sample1.data;
+          if (sample1.loopEnd > sample1.loopStart && position1 >= sample1.loopEnd) position1 -= sample1.loopEnd - sample1.loopStart;
+          const index = Math.floor(position1);
+          o1 = index + 1 < data.length ? data[index] + (data[index + 1] - data[index]) * (position1 - index) : 0;
+          position1 += inc1 * speed1;
+        }
       } else {
         let p = phase1;
         if (fm > 0) { p += fm * o2; p -= Math.floor(p); }
         if (wave1 === 0) o1 = sin(TAU * p);
         else if (wave1 === 1) o1 = 1 - 4 * Math.abs(p - 0.5);
         else if (wave1 === 2) o1 = 2 * p - 1 - blep(p, inc1);
+        else if (wave1 === 7) o1 = table1[Math.floor(p * table1.length)];
         else {
           let shifted = p + 1 - duty1; if (shifted >= 1) shifted -= 1;
           o1 = (p < duty1 ? 1 : -1) + blep(p, inc1) - blep(shifted, inc1) - (2 * duty1 - 1);
@@ -244,6 +328,7 @@ export class Voice {
 
     this.age = age; this.env = env; this.stage = stage; this.releaseCoef = releaseCoef;
     this.phase1 = phase1; this.phase2 = phase2; this.ic1 = ic1; this.ic2 = ic2;
+    this.position1 = position1; this.position2 = position2;
     // Land exactly on the targets so rounding never accumulates across quanta.
     this.inc1 = this.targetInc1; this.inc2 = this.targetInc2; this.duty1 = this.targetDuty1; this.duty2 = this.targetDuty2;
     this.g = this.targetG; this.tremolo = this.targetTremolo;
@@ -262,29 +347,38 @@ export interface ChannelSettings {
   pan: number;
   sends: Sends;
   seed: number;
+  /** Project samples by ID, for oscillators with wave sample. */
+  samples?: Map<string, SampleData>;
 }
 
-/** The voices of one patch plus its output section: drive, bit reduction, chorus, gain, pan and sends. */
+const tableOf = (values: number[]) => values.length ? Float32Array.from(values) : NO_TABLE;
+
+/** The voices of one patch plus its output section: drive, bit reduction, phaser, chorus, gain, pan and sends. */
 export class Channel {
   private readonly voices: Voice[];
   private readonly patch: Patch;
   private readonly polyphony: number;
   private readonly seed: number;
   private noteCount = 0;
+  private lastPitch: number | null = null;
   private readonly mono = new Float32Array(QUANTUM);
   private readonly wetL = new Float32Array(QUANTUM);
   private readonly wetR = new Float32Array(QUANTUM);
   private readonly chorus: Chorus | null;
+  private readonly phaser: Phaser | null;
   private readonly gainL: number;
   private readonly gainR: number;
   private readonly sendReverb: number;
   private readonly sendDelay: number;
   private readonly crushLevels: number;
   private readonly downsample: number;
+  private readonly sources: { mod: ChannelModulation; table1: Float32Array; table2: Float32Array; sample1: SampleData | null; sample2: SampleData | null };
   private holdCount = 0;
   private holdValue = 0;
   /** Frames of effect tail left after the last voice ended. */
   private tail = 0;
+  /** Automated pitch and cutoff offsets, set by the song renderer before each block. */
+  readonly mod: ChannelModulation = { pitch: 0, cutoff: 0 };
   /** Sum of squares and peak of this channel's output, for per-track statistics. */
   energy = 0;
   peak = 0;
@@ -295,6 +389,7 @@ export class Channel {
     this.seed = settings.seed;
     this.voices = Array.from({ length: this.polyphony + 2 }, () => new Voice(sampleRate));
     this.chorus = settings.patch.fx.chorus > 0 ? new Chorus(sampleRate, settings.patch.fx.chorus) : null;
+    this.phaser = settings.patch.fx.phaser > 0 ? new Phaser(sampleRate, settings.patch.fx.phaser, settings.patch.fx.phaserRate) : null;
     const gain = dbToGain(settings.patch.gain + settings.gain);
     const angle = (Math.min(1, Math.max(-1, settings.pan)) + 1) * Math.PI / 4;
     // Equal-power pan, scaled so the centre position keeps unity gain per side.
@@ -304,10 +399,23 @@ export class Channel {
     this.sendDelay = settings.sends.delay;
     this.crushLevels = settings.patch.fx.bits < 16 ? 2 ** (settings.patch.fx.bits - 1) : 0;
     this.downsample = settings.patch.fx.downsample;
+    const sample = (id: string) => (id && settings.samples?.get(id)) || null;
+    this.sources = {
+      mod: this.mod, table1: tableOf(settings.patch.osc1.table), table2: tableOf(settings.patch.osc2.table),
+      sample1: settings.patch.osc1.wave === 'sample' ? sample(settings.patch.osc1.sample) : null,
+      sample2: settings.patch.osc2.wave === 'sample' ? sample(settings.patch.osc2.sample) : null,
+    };
   }
 
-  noteOn(pitch: number, velocity: number, gateFrames: number) {
+  noteOn(pitch: number, velocity: number, gateFrames: number, articulation?: NoteArticulation) {
     const { voices } = this;
+    const glideFrames = Math.round(this.patch.glide * this.sampleRate);
+    if (articulation?.glide && glideFrames > 0) {
+      // A glide continues the most recent sounding note instead of starting a new one.
+      let latest: Voice | null = null;
+      for (const voice of voices) if (voice.active && !voice.killed && (!latest || voice.order > latest.order)) latest = voice;
+      if (latest) { latest.legato(pitch, gateFrames, glideFrames, articulation); this.lastPitch = pitch; return; }
+    }
     let sounding = 0; let oldest: Voice | null = null; let free: Voice | null = null; let oldestKilled: Voice | null = null;
     for (const voice of voices) {
       if (!voice.active) { free ??= voice; continue; }
@@ -318,7 +426,10 @@ export class Channel {
     if (sounding >= this.polyphony && oldest) oldest.kill();
     const voice = free ?? oldestKilled ?? oldest!;
     const order = ++this.noteCount;
-    voice.start(this.patch, pitch, velocity, gateFrames, mixSeed(this.seed, order), order);
+    voice.start(this.patch, pitch, velocity, gateFrames, mixSeed(this.seed, order), order, articulation ? { ...this.sources, articulation } : this.sources);
+    // Nothing sounds any more: the glide starts from the last note played.
+    if (articulation?.glide && glideFrames > 0 && this.lastPitch !== null && this.lastPitch !== pitch) voice.slideFrom(this.lastPitch, glideFrames);
+    this.lastPitch = pitch;
   }
 
   /** Fades out everything that sounds (drum choke, seek). */
@@ -338,7 +449,7 @@ export class Channel {
     if (!sounding) {
       if (this.tail <= 0) return;
       this.tail -= count;
-    } else if (this.chorus) this.tail = this.chorus.tail;
+    } else if (this.chorus || this.phaser) this.tail = Math.max(this.chorus?.tail ?? 0, this.phaser ? Math.ceil(0.01 * this.sampleRate) : 0);
     mono.fill(0, 0, count);
     if (sounding) for (const voice of voices) if (voice.active) voice.render(mono, count);
 
@@ -352,6 +463,7 @@ export class Channel {
       }
       this.holdCount = holdCount; this.holdValue = holdValue;
     }
+    this.phaser?.process(mono, count);
 
     const { gainL, gainR, sendReverb, sendDelay } = this;
     let energy = 0, peak = this.peak;

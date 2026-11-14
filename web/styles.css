@@ -543,6 +543,10 @@ svg {
   color: var(--green);
 }
 
+.link-button.danger-link {
+  color: var(--danger);
+}
+
 .split-actions {
   display: flex;
   margin-top: 7px;
@@ -3431,10 +3435,56 @@ input[role="switch"]:checked:before {
   padding: 0;
 }
 
-.export-footer .form-hint {
+.export-footer .form-hint,
+.export-footer .export-error {
   margin: 0;
   flex-basis: 100%;
   order: -1;
+}
+
+.export-control input.export-folder {
+  flex: 1 1 260px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* Files the server wrote: their full paths, one per line. */
+.export-files.written {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 4px;
+  max-height: 132px;
+  overflow: auto;
+}
+
+.export-files.written svg {
+  flex-shrink: 0;
+  color: var(--green);
+}
+
+.export-files.written .export-folder-line svg {
+  color: var(--muted-2);
+}
+
+.export-folder-line .icon-button {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+.export-folder-line .icon-button svg {
+  width: 13px;
+  height: 13px;
+}
+
+.export-files code {
+  overflow: hidden;
+  color: #cfdde2;
+  font: 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 @media (max-width: 760px) {
@@ -3623,6 +3673,12 @@ input[type="range"]:disabled {
   padding: 0 4px;
 }
 
+/* Parameter rows keep their columns inside folded groups too; the label rule of .compact-details is meant for simple forms. */
+.compact-details label.param-row {
+  display: grid;
+  margin: 0;
+}
+
 /* A titled block of parameter rows, e.g. "Oscillator 1". */
 .param-group {
   display: flex;
@@ -3634,6 +3690,14 @@ input[type="range"]:disabled {
 
 .param-group > .section-heading {
   margin-bottom: 6px;
+}
+
+/* Buttons under parameter rows, e.g. the level helpers of the mixer and the master. */
+.level-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
 }
 
 /* --------------------------------------------------------------------------------------------------------------------

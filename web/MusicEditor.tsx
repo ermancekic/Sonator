@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { previewOperations } from '../src/engine';
 import { scalePitchClasses } from '../src/theory';
-import type { Clip, DrumLane, MusicDocument, Note, Operation } from '../src/types';
+import type { Clip, DrumLane, FollowMode, MusicDocument, Note, Operation } from '../src/types';
 import { Arrangement, HEAD_WIDTH, ZoomButtons } from './Arrangement';
 import { clipAt, duplicateClip, fits, lastUsedBar, moveClip, nextPatternId, nextTrackId, placeClip, removeClip } from './arrangement-helpers';
+import { CriticList } from './CriticList';
 import { DrumGrid } from './DrumGrid';
 import type { EditorProps } from './editor-types';
 import { useT } from './i18n';
@@ -15,6 +16,7 @@ import { DRUM_STEPS, SNAPS, copyNotes, deleteNotes, duplicateNotes, moveNotes, n
 import { auditionDocument, drumAudition, soloFilter, ticksPerBar, ticksPerBeat } from './playback-helpers';
 import { player } from './player';
 import { ResizablePanel } from './ResizablePanel';
+import { FOLLOW_OPTIONS, tonicSymbol } from './song-helpers';
 import { Transport } from './Transport';
 import { useSongPlaying } from './use-playhead';
 import type { Shortcut } from './view-helpers';
@@ -29,13 +31,15 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
  */
 export function MusicEditor(props: EditorProps<MusicDocument>) {
   const {
-    project, presets, document, editable, apply, undo, redo, canUndo, canRedo, settings, externalChange, setMenus, setShortcuts, holdExternalChanges,
-    saveInstrument, slots,
+    project, presets, detail, document, revisionId, samples, editable, apply, adjustLevels, undo, redo, canUndo, canRedo, settings, externalChange,
+    setMenus, setShortcuts, holdExternalChanges, saveInstrument, slots,
   } = props;
   const t = useT();
   const sampleRate = project.profile.sampleRate;
   const playing = useSongPlaying();
   const audioLocked = useSyncExternalStore(player.subscribe, () => player.locked);
+  // Sample-based instruments sound different once a sample or its settings change.
+  const samplesSignature = useSyncExternalStore(player.subscribe, () => player.samplesSignature);
 
   // A preview belongs to the document it was made on; once a new head arrives it no longer applies.
   const [preview, setPreview] = useState<{ base: MusicDocument; operations: Operation[] } | null>(null);
@@ -59,11 +63,15 @@ export function MusicEditor(props: EditorProps<MusicDocument>) {
   const [tool, setTool] = useState<'draw' | 'select'>('draw');
   const [hover, setHover] = useState('');
   const [velocityDraft, setVelocityDraft] = useState<string | null>(null);
+  const [chordRefDraft, setChordRefDraft] = useState<string | null>(null);
+  const chordRefCancelled = useRef(false);
   const focus = useRef<'arrangement' | 'notes'>('arrangement');
   const clipboard = useRef<Note[]>([]);
   const pointerTick = useRef(0);
   const lastLength = useRef(48);
   const workspace = useRef<HTMLDivElement>(null);
+  // The bar picked last, on the ruler or with a clip: where a listening note points to while nothing plays.
+  const lastBar = useRef<number | null>(null);
 
   const barTicks = ticksPerBar(shown.timeSignature), beatTicks = ticksPerBeat(shown.timeSignature);
   const track = shown.tracks.find(entry => entry.id === trackId) ?? shown.tracks[0];
@@ -79,9 +87,11 @@ export function MusicEditor(props: EditorProps<MusicDocument>) {
   ], [project.profile.bank, presets, t]);
   const selectedNotes = pattern?.notes.filter(note => selection.has(noteKey(note))) ?? [];
   const noteCount = shown.tracks.reduce((sum, entry) => sum + entry.patterns.reduce((count, item) => count + item.notes.length, 0), 0);
+  const sampleOptions = useMemo(() => samples.map(sample => ({ id: sample.id, name: sample.name })), [samples]);
+  const trackTargets = useMemo(() => shown.tracks.map(entry => ({ id: entry.id, name: entry.name })), [shown.tracks]);
 
   // A note selection belongs to one pattern.
-  useEffect(() => { setSelection(new Set()); setVelocityDraft(null); }, [track?.id, pattern?.id]);
+  useEffect(() => { setSelection(new Set()); setVelocityDraft(null); setChordRefDraft(null); }, [track?.id, pattern?.id]);
   useEffect(() => { player.setVolume(settings.volume); }, [settings.volume]);
   useEffect(() => () => player.stop(), []);
 
@@ -107,7 +117,16 @@ export function MusicEditor(props: EditorProps<MusicDocument>) {
   const play = () => void startSong(cursor);
   const stop = () => player.stop();
   const toggle = () => { if (player.playing === 'song') stop(); else play(); };
-  const moveCursor = (tick: number) => { setCursor(tick); if (player.playing === 'song') void startSong(tick); };
+  const moveCursor = (tick: number) => {
+    setCursor(tick);
+    lastBar.current = Math.floor(tick / barTicks) + 1;
+    if (player.playing === 'song') void startSong(tick);
+  };
+  /** Where a listening note points to: the bar under the playhead, else the bar picked last. */
+  const feedbackPosition = () => {
+    const tick = player.playing === 'song' ? player.songTick() : -1;
+    return tick >= 0 ? Math.floor(tick / barTicks) + 1 : lastBar.current;
+  };
 
   // What sounds follows every change: edits, undo, an agent's edit, solo. While a slider moves, at most every 150 ms.
   const lastUpdate = useRef(0);
@@ -118,7 +137,7 @@ export function MusicEditor(props: EditorProps<MusicDocument>) {
     clearTimeout(pendingUpdate.current);
     const wait = preview ? 150 - (performance.now() - lastUpdate.current) : 0;
     if (wait <= 0) send(); else pendingUpdate.current = setTimeout(send, wait) as unknown as number;
-  }, [shown, only, loopPlayback]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [shown, only, loopPlayback, samplesSignature]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const seenExternal = useRef(externalChange);
   useEffect(() => {
@@ -147,7 +166,7 @@ export function MusicEditor(props: EditorProps<MusicDocument>) {
   // --- arrangement -------------------------------------------------------------------------------------------------
   const selectTrack = (id: string, clip?: Clip) => {
     setTrackId(id);
-    if (clip) { setPatternChoice(choice => ({ ...choice, [id]: clip.patternId })); setClipBar(clip.bar); }
+    if (clip) { setPatternChoice(choice => ({ ...choice, [id]: clip.patternId })); setClipBar(clip.bar); lastBar.current = clip.bar; }
     else setClipBar(null);
   };
   const choosePattern = (id: string) => { if (track) setPatternChoice(choice => ({ ...choice, [track.id]: id })); };
@@ -228,6 +247,19 @@ export function MusicEditor(props: EditorProps<MusicDocument>) {
   const removePattern = () => { if (track && pattern) void commit([{ op: 'remove_pattern', trackId: track.id, patternId: pattern.id }], t('Pattern gelöscht')); };
   const setPatternBars = (bars: number) => {
     if (track && pattern && bars !== pattern.bars) void commit([{ op: 'update_pattern', trackId: track.id, patternId: pattern.id, bars }], t('Patternlänge geändert'));
+  };
+  const setFollow = (follow: FollowMode | 'off') => {
+    if (!track || !pattern || (pattern.follow ?? 'off') === follow) return;
+    void commit([{ op: 'update_pattern', trackId: track.id, patternId: pattern.id, follow }], follow === 'off' ? t('Pattern folgt nicht mehr') : t('Pattern folgt der Akkordspur'));
+  };
+  /** The chord a following pattern is written against; empty means the tonic chord of the key. */
+  const commitChordRef = async () => {
+    if (chordRefCancelled.current) { chordRefCancelled.current = false; setChordRefDraft(null); return; }
+    if (chordRefDraft === null || !track || !pattern) return;
+    const chordRef = chordRefDraft.trim();
+    if (chordRef === (pattern.chordRef ?? '')) { setChordRefDraft(null); return; }
+    // A symbol the server rejects stays in the field, so it can be corrected.
+    if (await commit([{ op: 'update_pattern', trackId: track.id, patternId: pattern.id, chordRef: chordRef || null }], t('Bezugsakkord geändert'))) setChordRefDraft(null);
   };
   const editNotes = (edit: NoteEdit, label: string) => {
     if (!track || !pattern) return;
@@ -325,6 +357,18 @@ export function MusicEditor(props: EditorProps<MusicDocument>) {
 
   const patternLengths = pattern && !PATTERN_LENGTHS.includes(pattern.bars) ? [...PATTERN_LENGTHS, pattern.bars].sort((a, b) => a - b) : PATTERN_LENGTHS;
   const bars = (count: number) => t(count === 1 ? '1 Takt' : '{count} Takte', { count });
+  /** Opens the chord field of the song settings; the inspector has to show the properties. */
+  const editChords = () => {
+    const field = window.document.getElementById('song-chords');
+    const details = field?.closest('details');
+    if (details) details.open = true;
+    field?.focus();
+  };
+  /** A finding of the critic: its track, and the cursor on its first bar. */
+  const showFinding = (id: string | undefined, bar: number | null) => {
+    if (id && shown.tracks.some(entry => entry.id === id)) selectTrack(id);
+    if (bar !== null && bar >= 1 && bar <= shown.bars) moveCursor((bar - 1) * barTicks);
+  };
 
   return <>
     <section className="editor music-editor" aria-label={t('Musik-Editor')}>
@@ -352,7 +396,7 @@ export function MusicEditor(props: EditorProps<MusicDocument>) {
           onSelect={selectTrack} onPlace={(id, bar) => void placePattern(id, bar)} onMove={(id, from, to) => void moveClipTo(id, from, to)}
           onCursor={moveCursor} onLoop={setLoop} onMute={target => toggleMute(target.id)} onSolo={target => toggleSolo(target.id)}
           onAddTrack={kind => void addTrack(kind)} onZoom={direction => { focus.current = 'arrangement'; zoomBy(direction); }}
-          hold={holdExternalChanges} onFocus={() => { focus.current = 'arrangement'; }}
+          hold={holdExternalChanges} onFocus={() => { focus.current = 'arrangement'; }} onEditChords={editChords}
         />
       </div>
       {settings.showEditorPanel && <ResizablePanel id="editor-panel" label={t('Noteneditor')} className="editor-panel" edge="top" minSize={150} flexiblePanel=".editor-workspace">
@@ -360,8 +404,10 @@ export function MusicEditor(props: EditorProps<MusicDocument>) {
           <span className="panel-title"><Icon name={track?.kind === 'drums' ? 'drum' : 'piano'} size={14}/> {track?.name ?? t('Keine Spur')}</span>
           {track && <div className="pattern-chips" role="tablist" aria-label={t('Patterns')}>
             {track.patterns.map(entry => <button
-              key={entry.id} role="tab" aria-selected={entry.id === pattern?.id} className={entry.id === pattern?.id ? 'selected' : ''}
-              title={`${entry.name} · ${bars(entry.bars)}`} onClick={() => choosePattern(entry.id)}
+              key={entry.id} role="tab" aria-selected={entry.id === pattern?.id}
+              className={`${entry.id === pattern?.id ? 'selected' : ''}${entry.follow && track.kind === 'synth' ? ' follows' : ''}`}
+              title={[entry.name, bars(entry.bars), entry.follow && track.kind === 'synth' ? t('folgt der Akkordspur') : ''].filter(Boolean).join(' · ')}
+              onClick={() => choosePattern(entry.id)}
             >{entry.id}</button>)}
             <IconButton icon="plus" label={t('Neues Pattern')} disabled={!canEditTrack} onClick={() => void newPattern()}/>
             <IconButton icon="duplicate" label={t('Pattern duplizieren')} disabled={!canEditTrack || !pattern} onClick={() => void duplicatePattern()}/>
@@ -371,6 +417,19 @@ export function MusicEditor(props: EditorProps<MusicDocument>) {
             <select value={pattern.bars} disabled={!canEditTrack} onChange={event => setPatternBars(Number(event.target.value))}>
               {patternLengths.map(length => <option key={length} value={length}>{bars(length)}</option>)}
             </select>
+          </label>}
+          {pattern && track?.kind === 'synth' && <label className="panel-field" title={t('Wie das Pattern der Akkordspur folgt.')}>{t('Folgt')}
+            <select value={pattern.follow ?? 'off'} disabled={!canEditTrack} onChange={event => setFollow(event.target.value as FollowMode | 'off')}>
+              {FOLLOW_OPTIONS.map(option => <option key={option.value} value={option.value} title={t(option.description)}>{t(option.label)}</option>)}
+            </select>
+          </label>}
+          {pattern?.follow && track?.kind === 'synth' && <label className="panel-field" title={t('Der Akkord, gegen den das Pattern geschrieben ist; leer heißt der Grundakkord der Tonart.')}>{t('Bezug')}
+            <input
+              type="text" className="chord-ref" spellCheck={false} disabled={!canEditTrack} maxLength={24}
+              value={chordRefDraft ?? pattern.chordRef ?? ''} placeholder={tonicSymbol(shown.key)}
+              onChange={event => setChordRefDraft(event.target.value)} onBlur={() => void commitChordRef()}
+              onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { chordRefCancelled.current = true; event.currentTarget.blur(); } }}
+            />
           </label>}
           <span className="toolbar-spacer"/>
           {track?.kind === 'synth' && pattern && <>
@@ -433,13 +492,17 @@ export function MusicEditor(props: EditorProps<MusicDocument>) {
         </span>
       </div>
     </section>
-    {settings.showInspector && <Inspector slots={slots}>
+    {settings.showInspector && <Inspector slots={slots} feedback={{ asset: detail.asset, revisionId, targets: trackTargets, position: feedbackPosition }}>
       {track && <TrackProperties
-        track={track} editable={editable} instruments={instruments} kits={presets?.kits} saveInstrument={saveInstrument}
-        commit={(operations, label) => void commit(operations, label)} preview={previewWith} auditionLane={lane => auditionLane(lane)}
+        track={track} doc={shown} editable={editable} instruments={instruments} kits={presets?.kits} samples={sampleOptions} saveInstrument={saveInstrument}
+        commit={commit} preview={previewWith} auditionLane={lane => auditionLane(lane)}
       />}
-      <SongSettings doc={shown} editable={editable} commit={(operations, label) => void commit(operations, label)}/>
-      <Mixer doc={shown} editable={editable} solo={solo} commit={(operations, label) => void commit(operations, label)} preview={previewWith} onSolo={target => toggleSolo(target.id)}/>
+      <SongSettings doc={shown} editable={editable} commit={commit}/>
+      <Mixer
+        doc={shown} editable={editable} solo={solo} loudness={project.profile.loudness.musicLufs} commit={commit} preview={previewWith}
+        onSolo={target => toggleSolo(target.id)} onLevels={action => void adjustLevels(action)}
+      />
+      <CriticList assetId={detail.asset.id} revisionId={revisionId} tracks={shown.tracks} onShow={showFinding}/>
     </Inspector>}
   </>;
 }

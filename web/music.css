@@ -16,6 +16,8 @@
 }
 
 .arr-grid {
+  /* Height of the plan row above the ruler; 0 without a plan. The header rows stick below each other. */
+  --arr-plan: 0px;
   position: relative;
   display: grid;
   grid-auto-rows: 44px;
@@ -49,13 +51,126 @@
 
 .arr-ruler {
   position: sticky;
-  top: 0;
+  top: var(--arr-plan);
   z-index: 4;
   height: 30px;
   background: var(--topbar);
   border-bottom: 1px solid var(--line);
   cursor: pointer;
   user-select: none;
+}
+
+.arr-corner.arr-tracks-corner {
+  top: var(--arr-plan);
+}
+
+.arr-corner.arr-chord-corner {
+  top: calc(var(--arr-plan) + 30px);
+}
+
+/* Planned sections above the ruler. */
+.arr-plan {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--topbar);
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+  user-select: none;
+}
+
+.arr-section {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+  border: 1px solid #3c5560;
+  border-radius: 4px;
+  background: #1b2a30;
+  color: #b9d3dc;
+  font-size: 10.5px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.arr-section.stinger {
+  border-color: var(--amber-dim);
+  background: #33291c;
+  color: #f2d3ac;
+}
+
+.arr-section.transition {
+  border-color: #5f5a80;
+  background: #24223a;
+  color: #d2cff0;
+}
+
+.arr-section > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.arr-energy {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 1px;
+}
+
+.arr-energy b {
+  width: 3px;
+  height: 8px;
+  border-radius: 1px;
+  background: rgb(255 255 255 / 14%);
+}
+
+.arr-energy b.on {
+  background: currentColor;
+}
+
+/* The chord track below the ruler. */
+.arr-chords {
+  position: sticky;
+  top: calc(var(--arr-plan) + 30px);
+  z-index: 4;
+  height: 24px;
+  border-bottom: 1px solid var(--line);
+  background-color: var(--panel-3);
+  background-image: linear-gradient(to right, var(--line-3) 1px, transparent 1px);
+  cursor: pointer;
+  user-select: none;
+}
+
+.arr-chord {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  display: flex;
+  align-items: center;
+  padding: 0 5px;
+  border-left: 2px solid var(--green-dim);
+  border-radius: 0 3px 3px 0;
+  background: rgb(194 231 155 / 8%);
+  color: #d3eab8;
+  font-size: 11px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.arr-chords-empty {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 8px;
+  display: flex;
+  align-items: center;
+  color: var(--faint);
+  font-size: 11px;
+  pointer-events: none;
 }
 
 .arr-bar {
@@ -458,4 +573,209 @@ button.mini:disabled {
 .output-meter {
   grid-column: 2 / -1;
   height: 8px;
+}
+
+.mixer .level-actions {
+  margin: 4px 0 6px;
+}
+
+/* Song settings: the chord track as text, the label above a field as wide as the group. */
+.compact-details label.param-row.chords-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  margin: 4px 0;
+}
+
+.compact-details .chords-row textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--line-field);
+  border-radius: 5px;
+  background: var(--field);
+  color: var(--value);
+  font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  resize: vertical;
+}
+
+/* Insert effects and automation of a track. */
+.insert-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.insert-block.on + .insert-block {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-3);
+}
+
+.automation-lane {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line-3);
+}
+
+.automation-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.automation-head strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-body);
+  font-size: 11.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.automation-head select {
+  height: 24px;
+  padding: 0 4px;
+  font-size: 11px;
+}
+
+.automation-head .icon-button {
+  width: 24px;
+  height: 24px;
+}
+
+.automation-head .icon-button svg {
+  width: 13px;
+  height: 13px;
+}
+
+.automation-lane input[type="text"] {
+  width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--line-field);
+  border-radius: 5px;
+  background: var(--field);
+  color: var(--value);
+  font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.automation-lane input[type="text"].invalid {
+  border-color: var(--danger);
+}
+
+.automation-hint {
+  color: var(--faint);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.automation-hint.invalid {
+  color: var(--danger);
+}
+
+/* Note editor bar: patterns that follow the chord track, and their reference chord. */
+.pattern-chips > button.follows::after {
+  content: '';
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  margin: 0 0 2px 4px;
+  border-radius: 50%;
+  background: var(--green-dim);
+  vertical-align: middle;
+}
+
+.panel-field input.chord-ref {
+  width: 52px;
+  height: 25px;
+  padding: 0 5px;
+  font-size: 11px;
+}
+
+/* The critic's findings in the inspector. */
+.compact-details.critic > summary {
+  justify-content: flex-start;
+}
+
+.critic-count {
+  margin-left: auto;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #4a3a26;
+  color: var(--amber);
+  font-size: 10.5px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.critic-count.clean {
+  background: #2f3d2c;
+  color: var(--green);
+}
+
+.critic-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 2px;
+  color: var(--faint);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.critic-bar > span {
+  flex: 1;
+}
+
+.critic-bar .icon-button {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.critic-bar .icon-button svg {
+  width: 13px;
+  height: 13px;
+}
+
+.issue-list.critic-list {
+  font-size: 11px;
+}
+
+.critic-list.stale {
+  opacity: 0.55;
+}
+
+.issue-list.critic-list li {
+  padding: 0;
+}
+
+.critic-list button {
+  display: block;
+  width: 100%;
+  padding: 6px 9px;
+  color: inherit;
+  font: inherit;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.critic-list button:hover {
+  color: var(--text);
+}
+
+.critic-list small {
+  display: block;
+  margin-top: 2px;
+  color: var(--faint);
+  font-size: 10.5px;
 }

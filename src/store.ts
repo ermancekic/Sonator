@@ -4,11 +4,13 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { EventEmitter } from 'node:events';
 import * as schema from './contracts.js';
-import { applyOperations, createDocument, describeDocument, validateDocument } from './engine.js';
+import { applyOperations, createDocument, describeDocument, migrateDocument, validateDocument } from './engine.js';
+import { normalizePatch } from './patch.js';
 import { PROFILE_PRESETS } from './presets.js';
+import { MAX_SAMPLE_SECONDS, prepareSample, sampleProblems } from './samples.js';
 import type {
-  ApplyRequest, ApplyResult, Asset, AssetDetail, AudioDiff, AudioDocument, CreateAssetInput, Project, ProjectOverview, Revision,
-  RevisionSummary, SoundRun,
+  ApplyRequest, ApplyResult, Asset, AssetDetail, AudioDiff, AudioDocument, CreateAssetInput, Feedback, Project, ProjectOverview, Revision,
+  RevisionSummary, SampleData, SampleInfo, SoundRun,
 } from './types.js';
 
 import { AppError } from './errors.js';
@@ -41,6 +43,10 @@ export class Store extends EventEmitter {
       CREATE INDEX IF NOT EXISTS revision_summary ON revisions(asset_id,summary);
       CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, hash TEXT NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS feedback (id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, project_id TEXT NOT NULL, data TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS feedback_asset ON feedback(asset_id);
+      CREATE TABLE IF NOT EXISTS samples (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, data TEXT NOT NULL, audio BLOB NOT NULL);
+      CREATE TABLE IF NOT EXISTS idioms (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, data TEXT NOT NULL);
       PRAGMA user_version=1;`);
     // A restart ends every agent session; their runs can be resumed explicitly.
     for (const run of this.listRuns()) {
@@ -67,8 +73,18 @@ export class Store extends EventEmitter {
   private changed(type: string, projectId: string, assetId?: string) { this.emit('change', { type, projectId, assetId }); }
 
   // --- projects ------------------------------------------------------------------------------------------------------
-  listProjects(): Project[] { return (this.db.prepare('SELECT data FROM projects ORDER BY rowid').all() as { data: string }[]).map(row => JSON.parse(row.data)); }
-  getProject(id: string): Project { return this.read('projects', id); }
+  /** Bank instruments saved by an earlier version gain the parameters added since. */
+  private upgradeProject(project: Project): Project {
+    if (!project.profile?.bank?.length) return project;
+    return { ...project, profile: { ...project.profile, bank: project.profile.bank.map(entry => ({ ...entry, patch: normalizePatch(entry.patch) })) } };
+  }
+  /** Revisions saved by an earlier version get their documents brought up to date on the way out. */
+  private upgradeRevision(revision: Revision): Revision {
+    const document = migrateDocument(revision.document);
+    return document === revision.document ? revision : { ...revision, document };
+  }
+  listProjects(): Project[] { return (this.db.prepare('SELECT data FROM projects ORDER BY rowid').all() as { data: string }[]).map(row => this.upgradeProject(JSON.parse(row.data))); }
+  getProject(id: string): Project { return this.upgradeProject(this.read('projects', id)); }
   /** Every project with its asset count, latest change and up to four most recently changed assets, in one query. */
   projectOverview(previews = 4): ProjectOverview[] {
     const rows = this.db.prepare("SELECT project_id AS projectId, json_extract(data,'$.id') AS id, json_extract(data,'$.name') AS name, json_extract(data,'$.headRevisionId') AS headRevisionId, json_extract(data,'$.updatedAt') AS updatedAt FROM assets ORDER BY updatedAt DESC, rowid DESC").all() as { projectId: string; id: string; name: string; headRevisionId: string; updatedAt: string }[];
@@ -104,6 +120,9 @@ export class Store extends EventEmitter {
       this.db.prepare("DELETE FROM requests WHERE substr(id,1,instr(id,':')-1) IN (SELECT id FROM assets WHERE project_id=?)").run(id);
       this.db.prepare("DELETE FROM runs WHERE json_extract(data,'$.projectId')=?").run(id);
       this.db.prepare('DELETE FROM revisions WHERE asset_id IN (SELECT id FROM assets WHERE project_id=?)').run(id);
+      this.db.prepare('DELETE FROM feedback WHERE project_id=?').run(id);
+      this.db.prepare('DELETE FROM samples WHERE project_id=?').run(id);
+      this.db.prepare('DELETE FROM idioms WHERE project_id=?').run(id);
       this.db.prepare('DELETE FROM assets WHERE project_id=?').run(id);
       this.db.prepare('DELETE FROM projects WHERE id=?').run(id);
     });
@@ -130,6 +149,7 @@ export class Store extends EventEmitter {
       this.db.prepare("DELETE FROM requests WHERE substr(id,1,instr(id,':')-1)=?").run(id);
       this.db.prepare("DELETE FROM runs WHERE json_extract(data,'$.assetId')=?").run(id);
       this.db.prepare('DELETE FROM revisions WHERE asset_id=?').run(id);
+      this.db.prepare('DELETE FROM feedback WHERE asset_id=?').run(id);
       this.db.prepare('DELETE FROM assets WHERE id=?').run(id);
       return asset;
     });
@@ -152,17 +172,17 @@ export class Store extends EventEmitter {
     const id = revisionId ?? this.read<Asset>('assets', assetId).headRevisionId;
     const revision = this.read<Revision>('revisions', id);
     if (revision.assetId !== assetId) throw new AppError('WRONG_ASSET', 'The revision belongs to another asset.');
-    return revision;
+    return this.upgradeRevision(revision);
   }
   listRevisions(assetId: string): Revision[] {
     this.getAsset(assetId);
-    return (this.db.prepare('SELECT data FROM revisions WHERE asset_id=? ORDER BY rowid DESC').all(assetId) as { data: string }[]).map(row => JSON.parse(row.data));
+    return (this.db.prepare('SELECT data FROM revisions WHERE asset_id=? ORDER BY rowid DESC').all(assetId) as { data: string }[]).map(row => this.upgradeRevision(JSON.parse(row.data)));
   }
   listRevisionSummaries(assetId: string): RevisionSummary[] {
     this.read<Asset>('assets', assetId);
     return (this.db.prepare('SELECT summary FROM revisions INDEXED BY revision_summary WHERE asset_id=? ORDER BY rowid DESC').all(assetId) as { summary: string }[]).map(row => JSON.parse(row.summary));
   }
-  private insertAsset(input: CreateAssetInput, document?: AudioDocument, actor: Revision['actor'] = 'human'): AssetDetail {
+  private insertAsset(input: CreateAssetInput, document?: AudioDocument, actor: Revision['actor'] = 'human', label?: string): AssetDetail {
     const project = this.getProject(input.projectId);
     if (input.sourceAssetId) this.getAsset(input.sourceAssetId);
     const context = { profile: project.profile };
@@ -177,7 +197,7 @@ export class Store extends EventEmitter {
       tags: input.tags ?? [], headRevisionId: newId('rev'), sourceAssetId: input.sourceAssetId,
       info: describeDocument(doc), createdAt: timestamp, updatedAt: timestamp,
     };
-    const revision: Revision = { id: asset.headRevisionId, assetId: asset.id, parentId: null, document: doc, label: input.sourceAssetId ? 'Variant created' : 'Asset created', actor, runId: input.runId, operations: [], validation, createdAt: timestamp };
+    const revision: Revision = { id: asset.headRevisionId, assetId: asset.id, parentId: null, document: doc, label: label ?? (input.sourceAssetId ? 'Variant created' : 'Asset created'), actor, runId: input.runId, operations: [], validation, createdAt: timestamp };
     this.db.prepare('INSERT INTO assets(id,project_id,data) VALUES(?,?,?)').run(asset.id, asset.projectId, JSON.stringify(asset));
     this.insertRevision(revision);
     if (input.runId) {
@@ -191,6 +211,13 @@ export class Store extends EventEmitter {
     const parsed = schema.createAssetInput.parse(input);
     if (parsed.sourceAssetId) throw new AppError('USE_VARIANT', 'Use create_variant for copies.');
     const result = this.transaction(() => this.insertAsset(parsed, undefined, parsed.runId ? 'agent' : 'human'));
+    this.changed('asset', result.asset.projectId, result.asset.id);
+    return result;
+  }
+  /** A new asset from a finished document, such as an imported MIDI file or a morph of two sounds. */
+  createAssetFromDocument(input: { projectId: string; name: string; tags?: string[]; runId?: string; label?: string }, document: AudioDocument, actor: Revision['actor'] = 'import'): AssetDetail {
+    const parsed = schema.createAssetInput.parse({ projectId: input.projectId, name: input.name, kind: document.kind, tags: input.tags, runId: input.runId });
+    const result = this.transaction(() => this.insertAsset(parsed, document, actor, input.label));
     this.changed('asset', result.asset.projectId, result.asset.id);
     return result;
   }
@@ -329,6 +356,8 @@ export class Store extends EventEmitter {
         const review = run.reviews.at(-1);
         if (run.inspectedRevisionId !== revision.id || review?.revisionId !== revision.id) throw new AppError('REVIEW_REQUIRED', 'The final revision must be inspected and reviewed.');
         if (!revision.validation.valid || run.inspectionErrors || review.issues.length) throw new AppError('NEEDS_REVIEW', 'Open issues or technical errors in the rendered audio only allow needs_review.');
+        const open = this.listFeedback(run.assetId, 'open').filter(note => note.text);
+        if (open.length) throw new AppError('FEEDBACK_OPEN', `${open.length} listening note(s) from a person are still open. Deal with each and mark it with resolve_feedback, or finish as needs_review.`);
       }
       const updated = { ...run, status, updatedAt: now() };
       this.putRun(updated);
@@ -336,6 +365,130 @@ export class Store extends EventEmitter {
     });
     this.changed('run', result.projectId, result.assetId);
     return result;
+  }
+
+  // --- listening notes -----------------------------------------------------------------------------------------------
+  addFeedback(assetId: string, input: unknown): Feedback {
+    const parsed = schema.feedbackInput.parse(input);
+    const result = this.transaction(() => {
+      const { asset, revision } = this.getAsset(assetId);
+      if (parsed.revisionId) this.getRevision(assetId, parsed.revisionId);
+      const timestamp = now();
+      const note: Feedback = {
+        id: newId('note'), projectId: asset.projectId, assetId, revisionId: parsed.revisionId ?? revision.id, text: parsed.text,
+        ...(parsed.rating ? { rating: parsed.rating } : {}), ...(parsed.bar !== undefined ? { bar: parsed.bar } : {}), ...(parsed.timeSec !== undefined ? { timeSec: parsed.timeSec } : {}),
+        ...(parsed.trackId ? { trackId: parsed.trackId } : {}), ...(parsed.layerId ? { layerId: parsed.layerId } : {}),
+        // A rating alone is a judgement, not a request: it is filed as resolved.
+        status: parsed.text ? 'open' : 'resolved', createdAt: timestamp, updatedAt: timestamp,
+      };
+      this.db.prepare('INSERT INTO feedback(id,asset_id,project_id,data) VALUES(?,?,?,?)').run(note.id, assetId, asset.projectId, JSON.stringify(note));
+      return note;
+    });
+    this.changed('feedback', result.projectId, assetId);
+    return result;
+  }
+  listFeedback(assetId: string, status?: Feedback['status']): Feedback[] {
+    return (this.db.prepare('SELECT data FROM feedback WHERE asset_id=? ORDER BY rowid').all(assetId) as { data: string }[])
+      .map(row => JSON.parse(row.data) as Feedback).filter(note => !status || note.status === status);
+  }
+  getFeedback(id: string): Feedback {
+    const row = this.db.prepare('SELECT data FROM feedback WHERE id=?').get(id) as { data: string } | undefined;
+    if (!row) throw new AppError('NOT_FOUND', `Listening note ${id} was not found.`, 404);
+    return JSON.parse(row.data);
+  }
+  updateFeedback(id: string, input: unknown): Feedback {
+    const changes = schema.feedbackUpdate.parse(input);
+    const result = this.transaction(() => {
+      const note = this.getFeedback(id);
+      if (changes.resolvedRevisionId) this.getRevision(note.assetId, changes.resolvedRevisionId);
+      const updated: Feedback = { ...note, ...changes, updatedAt: now() };
+      if (updated.status === 'open') { delete updated.resolution; delete updated.resolvedRevisionId; }
+      this.db.prepare('UPDATE feedback SET data=? WHERE id=?').run(JSON.stringify(updated), id);
+      return updated;
+    });
+    this.changed('feedback', result.projectId, result.assetId);
+    return result;
+  }
+  deleteFeedback(id: string): { id: string } {
+    const note = this.getFeedback(id);
+    this.db.prepare('DELETE FROM feedback WHERE id=?').run(id);
+    this.changed('feedback', note.projectId, note.assetId);
+    return { id };
+  }
+
+  // --- samples -------------------------------------------------------------------------------------------------------
+  importSample(projectId: string, input: unknown, audio: Float32Array, sampleRate: number): SampleInfo {
+    const parsed = schema.sampleImport.parse(input);
+    this.getProject(projectId);
+    if (!audio.length) throw new AppError('EMPTY_SAMPLE', 'The file holds no audio.');
+    if (audio.length > MAX_SAMPLE_SECONDS * sampleRate) throw new AppError('SAMPLE_TOO_LONG', `A sample may last at most ${MAX_SAMPLE_SECONDS} seconds.`);
+    const info: SampleInfo = {
+      id: newId('sample'), projectId, name: parsed.name, sampleRate, frames: audio.length, root: parsed.root ?? 60,
+      trim: parsed.trim ?? { start: 0, end: audio.length }, loop: parsed.loop ?? null, fadeIn: parsed.fadeIn ?? 0, fadeOut: parsed.fadeOut ?? 0.005, gain: parsed.gain ?? 0,
+      source: parsed.source, license: parsed.license, createdAt: now(),
+    };
+    const problems = sampleProblems(info);
+    if (problems.length) throw new AppError('INVALID_SAMPLE', problems.join(' '));
+    this.db.prepare('INSERT INTO samples(id,project_id,data,audio) VALUES(?,?,?,?)').run(info.id, projectId, JSON.stringify(info), Buffer.from(audio.buffer, audio.byteOffset, audio.byteLength));
+    this.changed('sample', projectId);
+    return info;
+  }
+  listSamples(projectId: string): SampleInfo[] {
+    return (this.db.prepare('SELECT data FROM samples WHERE project_id=? ORDER BY rowid').all(projectId) as { data: string }[]).map(row => JSON.parse(row.data));
+  }
+  getSample(id: string): SampleInfo {
+    const row = this.db.prepare('SELECT data FROM samples WHERE id=?').get(id) as { data: string } | undefined;
+    if (!row) throw new AppError('NOT_FOUND', `Sample ${id} was not found.`, 404);
+    return JSON.parse(row.data);
+  }
+  sampleAudio(id: string): Float32Array {
+    const row = this.db.prepare('SELECT audio FROM samples WHERE id=?').get(id) as { audio: Uint8Array } | undefined;
+    if (!row) throw new AppError('NOT_FOUND', `Sample ${id} was not found.`, 404);
+    const bytes = new Uint8Array(row.audio);
+    return new Float32Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 4));
+  }
+  updateSample(id: string, input: unknown): SampleInfo {
+    const changes = schema.sampleUpdate.parse(input);
+    const updated = { ...this.getSample(id), ...changes } as SampleInfo;
+    const problems = sampleProblems(updated);
+    if (problems.length) throw new AppError('INVALID_SAMPLE', problems.join(' '));
+    this.db.prepare('UPDATE samples SET data=? WHERE id=?').run(JSON.stringify(updated), id);
+    this.changed('sample', updated.projectId);
+    return updated;
+  }
+  /** Deletes a sample and names the assets whose current revision still plays it; their oscillators fall silent. */
+  deleteSample(id: string): { id: string; usedBy: { assetId: string; name: string }[] } {
+    const info = this.getSample(id);
+    const marker = `"sample":"${id}"`;
+    const usedBy = this.listAssets(info.projectId)
+      .filter(asset => JSON.stringify(this.getRevision(asset.id, asset.headRevisionId).document).includes(marker))
+      .map(asset => ({ assetId: asset.id, name: asset.name }));
+    this.db.prepare('DELETE FROM samples WHERE id=?').run(id);
+    this.changed('sample', info.projectId);
+    return { id, usedBy };
+  }
+  /** Every sample of a project, ready to play. */
+  sampleData(projectId: string): Map<string, SampleData> {
+    return new Map(this.listSamples(projectId).map(info => [info.id, prepareSample(info, this.sampleAudio(info.id))]));
+  }
+
+  // --- saved idioms --------------------------------------------------------------------------------------------------
+  saveIdiom(projectId: string, idiom: Record<string, unknown>): Record<string, unknown> {
+    this.getProject(projectId);
+    const entry = { ...idiom, id: newId('idiom'), projectId, createdAt: now() };
+    this.db.prepare('INSERT INTO idioms(id,project_id,data) VALUES(?,?,?)').run(entry.id, projectId, JSON.stringify(entry));
+    this.changed('idiom', projectId);
+    return entry;
+  }
+  listIdioms(projectId: string): Record<string, unknown>[] {
+    return (this.db.prepare('SELECT data FROM idioms WHERE project_id=? ORDER BY rowid').all(projectId) as { data: string }[]).map(row => JSON.parse(row.data));
+  }
+  deleteIdiom(id: string): { id: string } {
+    const row = this.db.prepare('SELECT project_id FROM idioms WHERE id=?').get(id) as { project_id: string } | undefined;
+    if (!row) throw new AppError('NOT_FOUND', `Idiom ${id} was not found.`, 404);
+    this.db.prepare('DELETE FROM idioms WHERE id=?').run(id);
+    this.changed('idiom', row.project_id);
+    return { id };
   }
 
   // --- bundles -------------------------------------------------------------------------------------------------------

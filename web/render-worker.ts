@@ -1,12 +1,14 @@
 // Renders audio off the main thread with the same engine the server exports with. One-shot sounds come back as a
 // whole; songs are streamed in chunks to the playback worklet, which asks for more whenever its queue runs low.
+// The project's samples arrive once per change and are used by every render after them.
 import { analyzeAudio } from '../src/dsp/analyze';
 import { createRenderer, createSongRenderer, SFX_MAX_SECONDS, type SongRendererHandle } from '../src/dsp/render';
 import { plotSound } from '../src/plots';
-import type { AnalysisReport, AudioDocument, MusicDocument, SfxDocument } from '../src/types';
+import type { AnalysisReport, AudioDocument, MusicDocument, SampleData, SfxDocument } from '../src/types';
 import { ticksPerBar } from './playback-helpers';
 
 export type WorkerRequest =
+  | { type: 'samples'; samples: Map<string, SampleData> }
   | { type: 'render'; id: number; document: AudioDocument; sampleRate: number }
   | { type: 'inspect'; id: number; document: SfxDocument; sampleRate: number; title: string }
   | { type: 'attach'; port: MessagePort }
@@ -25,6 +27,7 @@ const scope = self as unknown as {
 };
 const CHUNK = 2048;
 let port: MessagePort | null = null;
+let samples = new Map<string, SampleData>();
 let stream: { generation: number; renderer: SongRendererHandle; ended: boolean } | null = null;
 // The worklet may ask for a generation before the page has delivered its song; the request is served when it arrives.
 let waiting: { generation: number; frames: number } | null = null;
@@ -44,9 +47,10 @@ function feed(generation: number, frames: number) {
 
 scope.onmessage = event => {
   const request = event.data;
-  if (request.type === 'render') {
+  if (request.type === 'samples') samples = request.samples;
+  else if (request.type === 'render') {
     try {
-      const renderer = createRenderer(request.document, request.sampleRate);
+      const renderer = createRenderer(request.document, request.sampleRate, { samples });
       const frames = renderer.totalFrames ?? 0;
       const left = new Float32Array(frames), right = new Float32Array(frames);
       renderer.process(left, right, frames);
@@ -57,7 +61,7 @@ scope.onmessage = event => {
   } else if (request.type === 'inspect') {
     // The picture and the numbers an agent gets from inspect_asset, computed here so the editor shows the same view.
     try {
-      const renderer = createRenderer(request.document, request.sampleRate);
+      const renderer = createRenderer(request.document, request.sampleRate, { samples });
       const frames = renderer.totalFrames ?? 0;
       const left = new Float32Array(frames), right = new Float32Array(frames);
       renderer.process(left, right, frames);
@@ -75,7 +79,7 @@ scope.onmessage = event => {
       else waiting = { generation: message.data.generation, frames: message.data.frames };
     };
   } else if (request.type === 'play') {
-    const renderer = createSongRenderer(request.document, request.sampleRate, { loop: request.loop, only: request.only });
+    const renderer = createSongRenderer(request.document, request.sampleRate, { loop: request.loop, only: request.only, samples });
     renderer.seek(request.tick);
     stream = { generation: request.generation, renderer, ended: false };
     const loop = renderer.loopFrames;

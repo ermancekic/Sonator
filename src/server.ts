@@ -1,18 +1,22 @@
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { resolve, join } from 'node:path';
+import { resolve, join, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { Store, AppError } from './store.js';
-import { createMcpServer, publicError } from './mcp.js';
+import { compactApplyResult, createMcpServer, publicError } from './mcp.js';
+import { applyOperations } from './engine.js';
+import { parseMidi } from './midi.js';
+import { songFromMidi } from './midi-import.js';
 import { presetCatalog } from './presets.js';
 import { encodePng } from './images.js';
 import { COLORS, createCanvas } from './plots.js';
+import { toMono } from './samples.js';
 import { EXPORT_FORMATS, Studio, safeName } from './studio.js';
-import { encodeWav } from './wav.js';
+import { decodeWav, encodeWav } from './wav.js';
 import * as schema from './contracts.js';
 import type { McpAgent, McpStatus } from './types.js';
 
@@ -24,7 +28,7 @@ export async function createApp(options: { databasePath?: string; dataDir?: stri
   const dataDir = options.dataDir ?? resolve(process.env.SONATOR_DATA_DIR ?? join(root, 'data'));
   const port = options.port ?? 4318;
   const store = new Store(options.databasePath ?? join(dataDir, 'sonator.sqlite'));
-  const studio = new Studio(store);
+  const studio = new Studio(store, dataDir);
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: 16 * 1024 * 1024 });
   const clients = new Set<import('node:http').ServerResponse>();
   const mcpStatus: McpStatus = { running: true, endpoint: `http://127.0.0.1:${port}/mcp`, startedAt: new Date().toISOString(), requests: 0, toolCalls: 0, activeRequests: 0, lastRequestAt: null, agents: { claude: { connected: false, sessions: 0, lastSeenAt: null }, codex: { connected: false, sessions: 0, lastSeenAt: null }, antigravity: { connected: false, sessions: 0, lastSeenAt: null } } };
@@ -109,27 +113,36 @@ export async function createApp(options: { databasePath?: string; dataDir?: stri
     return store.createVariant(request.params.id, body.name);
   });
 
-  // Rendered views of a revision. Revisions never change, so a URL with revisionId may be cached for good.
-  const cacheHeader = (revisionId?: string) => revisionId ? 'private, max-age=31536000, immutable' : 'no-cache';
+  // Rendered views of a revision. They depend on the revision, the project's samples and its loudness targets, so the
+  // browser revalidates them with an ETag of all three: unchanged views cost a 304, a changed sample refreshes them.
+  const fresh = (request: { headers: Record<string, string | string[] | undefined> }, reply: import('fastify').FastifyReply, tag: string) => {
+    reply.header('Cache-Control', 'no-cache').header('ETag', tag);
+    if (request.headers['if-none-match'] !== tag) return false;
+    void reply.code(304).send();
+    return true;
+  };
   app.get<{ Params: { id: string } }>('/api/assets/:id/thumbnail', async (request, reply) => {
     const { revisionId } = revisionQuery.parse(request.query);
+    if (fresh(request, reply, studio.renderTag(request.params.id, revisionId))) return reply;
     try {
-      return reply.type('image/png').header('Cache-Control', cacheHeader(revisionId)).send(await studio.thumbnail(request.params.id, revisionId));
+      return reply.type('image/png').send(await studio.thumbnail(request.params.id, revisionId));
     } catch (error) {
       // Lists must not break on an asset that cannot be rendered; show an empty card instead.
       if (!(error instanceof AppError) || !['NOT_AVAILABLE', 'INVALID_DOCUMENT'].includes(error.code)) throw error;
       blankThumbnail ??= encodePng(createCanvas(240, 80, COLORS.panel));
-      return reply.type('image/png').header('Cache-Control', 'no-cache').send(blankThumbnail);
+      return reply.type('image/png').removeHeader('ETag').send(blankThumbnail);
     }
   });
   app.get<{ Params: { id: string } }>('/api/assets/:id/audio', async (request, reply) => {
     const { revisionId } = revisionQuery.parse(request.query);
+    if (fresh(request, reply, studio.renderTag(request.params.id, revisionId))) return reply;
     const { left, right, sampleRate } = await studio.render(request.params.id, revisionId);
-    return reply.type('audio/wav').header('Cache-Control', cacheHeader(revisionId)).send(Buffer.from(encodeWav(left, right, sampleRate)));
+    return reply.type('audio/wav').send(Buffer.from(encodeWav(left, right, sampleRate)));
   });
   app.get<{ Params: { id: string } }>('/api/assets/:id/analysis', async (request, reply) => {
     const { revisionId } = revisionQuery.parse(request.query);
-    return reply.header('Cache-Control', cacheHeader(revisionId)).send((await studio.render(request.params.id, revisionId)).report);
+    if (fresh(request, reply, studio.renderTag(request.params.id, revisionId))) return reply;
+    return reply.send((await studio.render(request.params.id, revisionId)).report);
   });
   app.get<{ Params: { id: string } }>('/api/assets/:id/inspect.png', async (request, reply) => {
     const query = z.object({
@@ -147,9 +160,71 @@ export async function createApp(options: { databasePath?: string; dataDir?: stri
       loop: z.enum(['off', 'cut', 'wrap']).optional(), track: z.string().min(1).max(100).optional(),
       quality: z.coerce.number().int().min(0).max(10).optional(),
     }).strict().parse(request.query);
+    if (query.format === 'adaptive') throw new AppError('USE_EXPORT_FILES', 'An adaptive export has many files; use POST /api/assets/:id/export-files.');
     const { files } = await studio.buildExport(request.params.id, query);
     const [file] = files;
     return reply.type(file.mime).header('Content-Disposition', `attachment; filename="${safeName(file.name.replace(/\.[a-z.]+$/, '')) || 'asset'}${file.name.slice(file.name.indexOf('.'))}"`).send(file.bytes);
+  });
+  // Exports with several files (adaptive bundles, stems with metadata) are written to disk; the reply lists them.
+  app.post<{ Params: { id: string } }>('/api/assets/:id/export-files', async request => {
+    const body = z.object({
+      format: z.enum(EXPORT_FORMATS), bitDepth: z.union([z.literal(16), z.literal(24)]).optional(), channels: z.union([z.literal(1), z.literal(2)]).optional(),
+      sampleRate: z.union([z.literal(44100), z.literal(48000)]).optional(), loop: z.enum(['off', 'cut', 'wrap']).optional(), track: z.string().min(1).max(100).optional(),
+      quality: z.number().int().min(0).max(10).optional(), metadata: z.boolean().optional(), audio: z.enum(['wav', 'ogg']).optional(),
+      outputDir: z.string().min(1).max(1000).optional(),
+    }).strict().parse(request.body);
+    if (body.outputDir !== undefined && !isAbsolute(body.outputDir)) throw new AppError('INVALID_PATH', 'outputDir must be an absolute path.');
+    const { asset } = store.getAsset(request.params.id);
+    const dir = body.outputDir ? resolve(body.outputDir) : join(dataDir, 'exports');
+    const { files } = await studio.buildExport(request.params.id, body, safeName(asset.name) || 'asset');
+    mkdirSync(dir, { recursive: true });
+    return { files: files.map(file => { const path = join(dir, file.name); writeFileSync(path, file.bytes); return { path, bytes: file.bytes.length }; }) };
+  });
+  app.get<{ Params: { id: string } }>('/api/assets/:id/score', async request => {
+    const query = z.object({ from: z.coerce.number().int().min(1).optional(), to: z.coerce.number().int().min(1).optional(), revisionId: z.string().min(1).max(100).optional() }).strict().parse(request.query);
+    return studio.score(request.params.id, { from: query.from, to: query.to }, query.revisionId);
+  });
+  // Level helpers for the mixer: the same computations as normalize_loudness and balance_mix.
+  const editBody = z.object({ expectedRevision: z.string().min(1).max(100), requestId: z.string().min(1).max(100), target: z.number().min(-40).max(0).optional() }).strict();
+  app.post<{ Params: { id: string } }>('/api/assets/:id/normalize', async request => {
+    const body = editBody.parse(request.body);
+    const level = await studio.normalizeGain(request.params.id, body.target);
+    const result = store.apply(request.params.id, { expectedRevision: body.expectedRevision, requestId: body.requestId, label: `Normalized to ${level.target} ${level.unit}`, editScope: { allowMixChanges: true }, operations: [{ op: 'set_master', gain: level.gain }] });
+    return { ...compactApplyResult(result), level };
+  });
+  app.post<{ Params: { id: string } }>('/api/assets/:id/balance', async request => {
+    const body = editBody.parse(request.body);
+    const balance = await studio.balanceTracks(request.params.id);
+    const { asset, revision } = store.getAsset(request.params.id);
+    const candidate = balance.operations.length ? applyOperations(revision.document, balance.operations, { allowMixChanges: true }).document : revision.document;
+    const level = await studio.gainFor(asset.projectId, candidate, body.target);
+    const result = store.apply(request.params.id, { expectedRevision: body.expectedRevision, requestId: body.requestId, label: 'Mix balanced', editScope: { allowMixChanges: true }, operations: [...balance.operations, { op: 'set_master', gain: level.gain }] });
+    return { ...compactApplyResult(result), tracks: balance.tracks, level };
+  });
+  // Listening notes.
+  app.get<{ Params: { id: string } }>('/api/assets/:id/feedback', request => store.listFeedback(request.params.id));
+  app.post<{ Params: { id: string } }>('/api/assets/:id/feedback', request => store.addFeedback(request.params.id, request.body));
+  app.patch<{ Params: { id: string } }>('/api/feedback/:id', request => store.updateFeedback(request.params.id, request.body));
+  app.delete<{ Params: { id: string } }>('/api/feedback/:id', request => store.deleteFeedback(request.params.id));
+  // Samples and MIDI files arrive as base64 inside JSON, like project imports.
+  app.get<{ Params: { id: string } }>('/api/projects/:id/samples', request => store.listSamples(request.params.id));
+  app.post<{ Params: { id: string } }>('/api/projects/:id/samples', { bodyLimit: 96 * 1024 * 1024 }, request => {
+    const body = z.object({ data: z.string().min(1) }).passthrough().parse(request.body);
+    const { data, ...settings } = body;
+    const decoded = decodeWav(new Uint8Array(Buffer.from(data, 'base64')));
+    return store.importSample(request.params.id, settings, toMono(decoded.left, decoded.right), decoded.sampleRate);
+  });
+  app.patch<{ Params: { id: string } }>('/api/samples/:id', request => store.updateSample(request.params.id, request.body));
+  app.delete<{ Params: { id: string } }>('/api/samples/:id', request => store.deleteSample(request.params.id));
+  // Playable sample audio for the editor's own renderer: trimmed, faded mono floats as base64.
+  app.get<{ Params: { id: string } }>('/api/projects/:id/samples/prepared', request => {
+    const prepared = studio.samplesFor(request.params.id);
+    return { signature: prepared.signature, samples: Object.fromEntries([...prepared.data].map(([id, sample]) => [id, { sampleRate: sample.sampleRate, root: sample.root, loopStart: sample.loopStart, loopEnd: sample.loopEnd, data: Buffer.from(sample.data.buffer, sample.data.byteOffset, sample.data.byteLength).toString('base64') }])) };
+  });
+  app.post<{ Params: { id: string } }>('/api/projects/:id/import-midi', { bodyLimit: 8 * 1024 * 1024 }, request => {
+    const body = z.object({ name: z.string().trim().min(1).max(160), data: z.string().min(1), patternBars: z.number().int().min(1).max(16).optional() }).strict().parse(request.body);
+    const { document, report } = songFromMidi(parseMidi(new Uint8Array(Buffer.from(body.data, 'base64'))), { patternBars: body.patternBars });
+    return { ...store.createAssetFromDocument({ projectId: request.params.id, name: body.name, label: 'Imported from MIDI' }, document, 'import'), import: report };
   });
   app.get<{ Params: { id: string } }>('/api/projects/:id/export', (request, reply) => reply.type('application/json').header('Content-Disposition', 'attachment; filename="project.sonator.json"').send(store.exportProject(request.params.id)));
   // shortcut: project imports are capped at 128 MiB; use a streaming container for larger histories.

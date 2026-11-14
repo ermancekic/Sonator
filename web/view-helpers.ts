@@ -97,3 +97,16 @@ export function formatPan(value: number) {
   const percent = Math.round(Math.abs(value) * 100);
   return percent === 0 ? 'C' : `${value < 0 ? 'L' : 'R'} ${percent}`;
 }
+
+/** A file path as its folder and its name, for Windows and POSIX paths alike. */
+export function splitPath(path: string): { folder: string; name: string } {
+  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  return cut < 0 ? { folder: '', name: path } : { folder: path.slice(0, cut), name: path.slice(cut + 1) };
+}
+
+/** A file size: `820 B`, `12.4 KB`, `3.1 MB`. */
+export function formatBytes(bytes: number, locale = 'en-US') {
+  if (bytes < 1000) return `${bytes} B`;
+  const [value, unit] = bytes < 1e6 ? [bytes / 1e3, 'KB'] : bytes < 1e9 ? [bytes / 1e6, 'MB'] : [bytes / 1e9, 'GB'];
+  return `${value.toLocaleString(locale, { maximumFractionDigits: value < 100 ? 1 : 0 })} ${unit}`;
+}

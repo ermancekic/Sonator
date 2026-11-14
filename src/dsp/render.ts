@@ -1,15 +1,27 @@
 // Browser-safe. Turns documents into audio. The same code renders exports on the server and playback in the browser,
 // and its output does not depend on how the caller slices its process() calls.
-import { PPQ, type AudioDocument, type Master, type MusicDocument, type Renderer, type SfxDocument } from '../types.js';
-import { Delay, Limiter, Reverb, tailSeconds } from './effects.js';
-import { dbToGain, gainToDb, mixSeed } from './math.js';
-import { Channel, QUANTUM, voiceSeconds, type ChannelSettings } from './voice.js';
+import { PPQ, type AudioDocument, type Automation, type Inserts, type Master, type MusicDocument, type Renderer, type SampleData, type SfxDocument } from '../types.js';
+import { automationValue, chordTimeline, flattenTrack } from '../timeline.js';
+import { Compressor, Delay, Eq, Limiter, Reverb, tailSeconds } from './effects.js';
+import { dbToGain, exp, gainToDb, mixSeed } from './math.js';
+import { Channel, QUANTUM, voiceSeconds, type ChannelSettings, type NoteArticulation } from './voice.js';
 
 export const SFX_MAX_SECONDS = 10;
 const FADE_SECONDS = 0.003;
+const FLAM_SECONDS = 0.025;
+
+/** What the shared pull logic needs from a mixer. */
+interface BlockMixer {
+  readonly sampleRate: number;
+  readonly channels: Channel[];
+  position: number;
+  readonly latency: number;
+  readonly limiterReductionDb: number;
+  renderBlock(left: Float32Array, right: Float32Array, count: number): void;
+}
 
 /** Channels summed into the master bus: reverb and delay sends, master gain, limiter. */
-export class Mixer {
+export class Mixer implements BlockMixer {
   readonly channels: Channel[];
   /** Frames rendered so far, before limiter latency. */
   position = 0;
@@ -50,7 +62,7 @@ export class Mixer {
 /** Shared pull logic: internal quanta, limiter latency compensation and the closing fade of finite renders. */
 export abstract class PullRenderer implements Renderer {
   abstract readonly totalFrames: number | null;
-  protected abstract readonly mixer: Mixer;
+  protected abstract readonly mixer: BlockMixer;
   private readonly holdL = new Float32Array(QUANTUM);
   private readonly holdR = new Float32Array(QUANTUM);
   private available = 0;
@@ -97,6 +109,10 @@ export abstract class PullRenderer implements Renderer {
   }
 }
 
+export interface RenderOptions {
+  /** Project samples by ID, for oscillators with wave sample. Without them those oscillators stay silent. */
+  samples?: Map<string, SampleData>;
+}
 
 /** Length of a sound effect in seconds: the last release plus the effect tail, capped at SFX_MAX_SECONDS. */
 export function sfxSeconds(doc: SfxDocument): number {
@@ -104,7 +120,7 @@ export function sfxSeconds(doc: SfxDocument): number {
   for (const layer of doc.layers) {
     if (layer.muted) continue;
     const { amp } = layer.patch;
-    const chorus = layer.patch.fx.chorus > 0 ? 0.02 : 0;
+    const chorus = layer.patch.fx.chorus > 0 || layer.patch.fx.phaser > 0 ? 0.02 : 0;
     end = Math.max(end, layer.start + voiceSeconds(amp, layer.length) + chorus);
     // Reverb and echoes ring on after the loud part: the whole note when it sustains, only its start when it is percussive.
     const tail = tailSeconds(doc.master, layer.sends.reverb, layer.sends.delay);
@@ -120,11 +136,11 @@ class SfxRenderer extends PullRenderer {
   private readonly events: { frame: number; channel: number; pitch: number; velocity: number; gate: number }[] = [];
   private next = 0;
 
-  constructor(doc: SfxDocument, sampleRate: number) {
+  constructor(doc: SfxDocument, sampleRate: number, options: RenderOptions = {}) {
     super();
     const layers = doc.layers.filter(layer => !layer.muted);
     this.mixer = new Mixer(sampleRate, layers.map((layer, index) => ({
-      patch: layer.patch, polyphony: 1, gain: layer.gain, pan: layer.pan, sends: layer.sends, seed: mixSeed(doc.seed, index + 1),
+      patch: layer.patch, polyphony: 1, gain: layer.gain, pan: layer.pan, sends: layer.sends, seed: mixSeed(doc.seed, index + 1), samples: options.samples,
     })), doc.master);
     layers.forEach((layer, channel) => this.events.push({
       frame: Math.round(layer.start * sampleRate), channel, pitch: layer.pitch, velocity: layer.velocity,
@@ -145,25 +161,28 @@ class SfxRenderer extends PullRenderer {
   }
 }
 
-export function createSfxRenderer(doc: SfxDocument, sampleRate: number): PullRenderer {
-  return new SfxRenderer(doc, sampleRate);
+export function createSfxRenderer(doc: SfxDocument, sampleRate: number, options: RenderOptions = {}): PullRenderer {
+  return new SfxRenderer(doc, sampleRate, options);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Songs
 // ---------------------------------------------------------------------------------------------------------------------
 
-export interface SongOptions {
+export interface SongOptions extends RenderOptions {
   /** Repeat the loop region (or the whole song) for ever; the renderer then never ends. For playback. */
   loop?: boolean;
   /** Only these tracks sound, muted or not: stems and solo. */
   only?: string[];
 }
-interface SongEvent { frame: number; channel: number; pitch: number; velocity: number; gate: number; choke: number }
+interface SongEvent { frame: number; channel: number; pitch: number; velocity: number; gate: number; choke: number; articulation?: NoteArticulation }
 const SONG_TAIL_MAX = 8;
 const barTicksOf = (doc: MusicDocument) => PPQ * 4 * doc.timeSignature[0] / doc.timeSignature[1];
 /** Seconds one bar lasts. */
 export const songBarSeconds = (doc: MusicDocument) => 60 / doc.bpm * 4 * doc.timeSignature[0] / doc.timeSignature[1];
+/** The highest send level a track reaches, automation included. */
+const sendLevel = (track: MusicDocument['tracks'][number], kind: 'reverb' | 'delay') =>
+  Math.max(track.sends[kind], ...(track.automation?.find(lane => lane.param === kind)?.points.map(point => point.value) ?? []));
 /** Seconds the song rings on after its last bar: the longest release or effect tail of what is audible. */
 export function songTailSeconds(doc: MusicDocument, only?: string[]): number {
   let tail = 0;
@@ -171,14 +190,158 @@ export function songTailSeconds(doc: MusicDocument, only?: string[]): number {
     if (only ? !only.includes(track.id) : track.muted) continue;
     const patches = track.kind === 'synth' ? [track.patch] : track.kit.lanes.map(lane => lane.patch);
     for (const patch of patches) tail = Math.max(tail, patch.amp.release, patch.amp.sustain < 0.25 ? patch.amp.decay : 0);
-    tail = Math.max(tail, tailSeconds(doc.master, track.sends.reverb, track.sends.delay));
+    tail = Math.max(tail, tailSeconds(doc.master, sendLevel(track, 'reverb'), sendLevel(track, 'delay')));
   }
   return Math.min(SONG_TAIL_MAX, tail) + 0.05;
 }
 
+/** How a track's bus processes its channels: inserts, ducking and automation, then the fader into the mix. */
+interface BusSpec {
+  id: string;
+  channels: number[];
+  automation: Automation[];
+  inserts?: Inserts;
+  /** Bus index of the duck source, or -1. */
+  duckSource: number;
+  sends: { reverb: number; delay: number };
+  /** The track pan when it is automated: channels then render centred and the bus balances. */
+  panAutomated: boolean;
+}
+
+class TrackBus {
+  readonly left = new Float32Array(QUANTUM);
+  readonly right = new Float32Array(QUANTUM);
+  readonly eq: Eq | null;
+  readonly comp: Compressor | null;
+  private readonly volume: Automation | null;
+  private readonly pan: Automation | null;
+  private readonly reverb: Automation | null;
+  private readonly delay: Automation | null;
+  readonly cutoff: Automation | null;
+  readonly pitch: Automation | null;
+  private gain = 1;
+  private duckEnvelope = 0;
+  private duckGain = 1;
+  private readonly duckRelease: number;
+  private readonly duckAttack: number;
+  /** Peak of the bus after its inserts in the current block, for the tracks it ducks. */
+  peak = 0;
+
+  constructor(readonly spec: BusSpec, sampleRate: number) {
+    const lane = (param: Automation['param']) => spec.automation.find(entry => entry.param === param) ?? null;
+    this.volume = lane('volume'); this.pan = lane('pan'); this.reverb = lane('reverb'); this.delay = lane('delay');
+    this.cutoff = lane('cutoff'); this.pitch = lane('pitch');
+    this.eq = spec.inserts?.eq ? new Eq(sampleRate, spec.inserts.eq) : null;
+    this.comp = spec.inserts?.comp ? new Compressor(sampleRate, spec.inserts.comp) : null;
+    this.duckRelease = exp(-1 / (Math.max(0.01, spec.inserts?.duck?.release ?? 0.15) * sampleRate));
+    this.duckAttack = exp(-1 / (0.002 * sampleRate));
+    this.gain = this.volume ? dbToGain(automationValue(this.volume, 1)) : 1;
+  }
+
+  /** Applies EQ and compressor in place and measures the peak. */
+  insert(count: number) {
+    this.eq?.process(this.left, this.right, count);
+    this.comp?.process(this.left, this.right, count);
+    let peak = 0;
+    for (let i = 0; i < count; i++) { const a = Math.max(Math.abs(this.left[i]), Math.abs(this.right[i])); if (a > peak) peak = a; }
+    this.peak = peak;
+  }
+
+  /** Fader stage: ducking by the source's peak, automated volume, balance and sends, added to the mix and send buses. */
+  mix(count: number, bar: number, duckSource: TrackBus | null, mixL: Float32Array, mixR: Float32Array, reverbBus: Float32Array, delayBus: Float32Array) {
+    const { left, right, spec } = this;
+    const target = this.volume ? dbToGain(automationValue(this.volume, bar)) : 1;
+    const step = (target - this.gain) / count;
+    let gain = this.gain;
+    let balanceL = 1, balanceR = 1;
+    if (this.pan) {
+      const angle = (Math.min(1, Math.max(-1, automationValue(this.pan, bar))) + 1) * Math.PI / 4;
+      balanceL = Math.cos(angle) * Math.SQRT2; balanceR = Math.sin(angle) * Math.SQRT2;
+    }
+    const sendReverb = this.reverb ? automationValue(this.reverb, bar) : spec.sends.reverb;
+    const sendDelay = this.delay ? automationValue(this.delay, bar) : spec.sends.delay;
+    const duck = spec.inserts?.duck;
+    let envelope = this.duckEnvelope, duckGain = this.duckGain;
+    for (let i = 0; i < count; i++) {
+      gain += step;
+      let g = gain;
+      if (duck && duckSource) {
+        // Full ducking from -12 dBFS of the source up; the level follows the source's block peak.
+        const level = duckSource.peak;
+        envelope = level > envelope ? this.duckAttack * envelope + (1 - this.duckAttack) * level : this.duckRelease * envelope + (1 - this.duckRelease) * level;
+        const wanted = dbToGain(-duck.amount * Math.min(1, envelope / 0.25));
+        duckGain += (wanted - duckGain) * 0.05;
+        g *= duckGain;
+      }
+      const l = left[i] * g * balanceL, r = right[i] * g * balanceR;
+      mixL[i] += l; mixR[i] += r;
+      const sum = (l + r) * 0.5;
+      if (sendReverb > 0) reverbBus[i] += sum * sendReverb;
+      if (sendDelay > 0) delayBus[i] += sum * sendDelay;
+    }
+    this.gain = target; this.duckEnvelope = envelope; this.duckGain = duckGain;
+  }
+}
+
+/**
+ * The song mixer: every track renders its channels into its own bus, which applies EQ, compressor, ducking and
+ * automation before the master effects. tick is the song position of the next block, set by the renderer.
+ */
+class BusMixer implements BlockMixer {
+  readonly channels: Channel[];
+  position = 0;
+  /** Song tick at the start of the next block. */
+  tick = 0;
+  private readonly buses: TrackBus[];
+  private readonly reverb: Reverb | null;
+  private readonly delay: Delay | null;
+  private readonly limiter: Limiter | null;
+  private readonly gain: number;
+  private readonly reverbBus = new Float32Array(QUANTUM);
+  private readonly delayBus = new Float32Array(QUANTUM);
+  private readonly silent = new Float32Array(QUANTUM);
+
+  constructor(readonly sampleRate: number, channels: ChannelSettings[], buses: BusSpec[], master: Master, private readonly barTicks: number) {
+    this.channels = channels.map(settings => new Channel(sampleRate, settings));
+    this.buses = buses.map(spec => new TrackBus(spec, sampleRate));
+    const wants = (kind: 'reverb' | 'delay') => buses.some(bus => bus.sends[kind] > 0 || bus.automation.some(lane => lane.param === kind && lane.points.some(point => point.value > 0)));
+    this.reverb = master.reverb.level > 0 && wants('reverb') ? new Reverb(sampleRate, master.reverb) : null;
+    this.delay = master.delay.level > 0 && wants('delay') ? new Delay(sampleRate, master.delay) : null;
+    this.limiter = master.limiter ? new Limiter(sampleRate) : null;
+    this.gain = dbToGain(master.gain);
+  }
+
+  get latency() { return this.limiter?.latency ?? 0; }
+  get limiterReductionDb() { return this.limiter ? Math.max(0, -gainToDb(this.limiter.minGain)) : 0; }
+
+  renderBlock(left: Float32Array, right: Float32Array, count: number) {
+    const { reverbBus, delayBus, gain, silent } = this;
+    const bar = 1 + this.tick / this.barTicks;
+    left.fill(0, 0, count); right.fill(0, 0, count);
+    reverbBus.fill(0, 0, count); delayBus.fill(0, 0, count);
+    for (const bus of this.buses) {
+      bus.left.fill(0, 0, count); bus.right.fill(0, 0, count);
+      const pitch = bus.pitch ? automationValue(bus.pitch, bar) : 0, cutoff = bus.cutoff ? automationValue(bus.cutoff, bar) : 0;
+      for (const index of bus.spec.channels) {
+        const channel = this.channels[index];
+        channel.mod.pitch = pitch; channel.mod.cutoff = cutoff;
+        // Channels feed their bus dry; the bus sends after its inserts and fader.
+        channel.render(bus.left, bus.right, silent, silent, count);
+      }
+      bus.insert(count);
+    }
+    for (const bus of this.buses) bus.mix(count, bar, bus.spec.duckSource >= 0 ? this.buses[bus.spec.duckSource] : null, left, right, reverbBus, delayBus);
+    this.reverb?.process(reverbBus, left, right, count);
+    this.delay?.process(delayBus, left, right, count);
+    if (gain !== 1) for (let i = 0; i < count; i++) { left[i] *= gain; right[i] *= gain; }
+    this.limiter?.process(left, right, count);
+    this.position += count;
+  }
+}
+
 class SongRenderer extends PullRenderer {
   readonly totalFrames: number | null;
-  protected readonly mixer: Mixer;
+  protected readonly mixer: BusMixer;
   /** Channel indices per track ID, for per-track levels. */
   readonly trackChannels = new Map<string, number[]>();
   private readonly events: SongEvent[] = [];
@@ -197,48 +360,63 @@ class SongRenderer extends PullRenderer {
     this.framesPerTick = 60 / (doc.bpm * PPQ) * sampleRate;
     const frameOf = (tick: number) => Math.round(tick * this.framesPerTick);
     const settings: ChannelSettings[] = [];
+    const buses: BusSpec[] = [];
+    const busOf = new Map<string, number>();
     const sixteenth = PPQ / 4;
+    const flam = Math.round(FLAM_SECONDS * sampleRate);
+    const spans = chordTimeline(doc);
+    const audible = doc.tracks.filter(track => options.only ? options.only.includes(track.id) : !track.muted);
+    audible.forEach(track => busOf.set(track.id, busOf.size));
     doc.tracks.forEach((track, trackIndex) => {
-      if (options.only ? !options.only.includes(track.id) : track.muted) return;
+      if (!busOf.has(track.id)) return;
       const channels: number[] = [];
-      const laneChannel = new Map<number, { channel: number; gate: number; choke: number }>();
+      const laneChannel = new Map<number, { channel: number; gate: number; choke: number; pitch: number }>();
+      const panAutomated = !!track.automation?.some(lane => lane.param === 'pan');
+      const trackPan = panAutomated ? 0 : track.pan;
+      const noSends = { reverb: 0, delay: 0 };
       if (track.kind === 'synth') {
         channels.push(settings.length);
-        settings.push({ patch: track.patch, polyphony: track.polyphony, gain: track.volume, pan: track.pan, sends: track.sends, seed: mixSeed(doc.seed, trackIndex + 1) });
+        settings.push({ patch: track.patch, polyphony: track.polyphony, gain: track.volume, pan: trackPan, sends: noSends, seed: mixSeed(doc.seed, trackIndex + 1), samples: options.samples });
       } else {
         const first = settings.length;
         track.kit.lanes.forEach((lane, laneIndex) => {
           channels.push(settings.length);
           const choke = lane.choke === undefined ? -1 : first + track.kit.lanes.findIndex(entry => entry.id === lane.choke);
-          laneChannel.set(lane.midi, { channel: settings.length, gate: Math.max(1, Math.round(lane.length * sampleRate)), choke });
+          laneChannel.set(lane.midi, { channel: settings.length, gate: Math.max(1, Math.round(lane.length * sampleRate)), choke, pitch: lane.pitch });
           settings.push({
-            patch: lane.patch, polyphony: 2, gain: track.volume + lane.gain, pan: Math.min(1, Math.max(-1, track.pan + lane.pan)), sends: track.sends,
-            seed: mixSeed(doc.seed, trackIndex + 1, laneIndex + 1),
+            patch: lane.patch, polyphony: 2, gain: track.volume + lane.gain, pan: Math.min(1, Math.max(-1, trackPan + lane.pan)), sends: noSends,
+            seed: mixSeed(doc.seed, trackIndex + 1, laneIndex + 1), samples: options.samples,
           });
         });
       }
       this.trackChannels.set(track.id, channels);
-      const patterns = new Map(track.patterns.map(pattern => [pattern.id, pattern]));
-      for (const clip of track.clips) {
-        const pattern = patterns.get(clip.patternId);
-        if (!pattern) continue;
-        const clipStart = (clip.bar - 1) * barTicks, window = pattern.bars * barTicks;
-        for (const note of pattern.notes) {
-          if (note.start >= window) continue;
-          const tick = clipStart + note.start;
-          // Swing delays the second and fourth sixteenth of every beat; everything else stays on the grid.
-          const swung = doc.swing > 0 && tick % (sixteenth * 2) === sixteenth ? tick + doc.swing * sixteenth : tick;
-          if (track.kind === 'synth') {
-            this.events.push({ frame: frameOf(swung), channel: channels[0], pitch: note.pitch, velocity: note.velocity, gate: Math.max(1, Math.round(note.length * this.framesPerTick)), choke: -1 });
-          } else {
-            const lane = laneChannel.get(note.pitch);
-            if (lane) this.events.push({ frame: frameOf(swung), channel: lane.channel, pitch: track.kit.lanes[lane.channel - channels[0]].pitch, velocity: note.velocity, gate: lane.gate, choke: lane.choke });
-          }
+      const duckSource = track.inserts?.duck ? busOf.get(track.inserts.duck.source) ?? -1 : -1;
+      buses.push({ id: track.id, channels, automation: track.automation ?? [], inserts: track.inserts, duckSource, sends: { ...track.sends }, panAutomated });
+      for (const note of flattenTrack(doc, track, spans)) {
+        // Swing delays the second and fourth sixteenth of every beat; everything else stays on the grid.
+        const tick = doc.swing > 0 && note.start % (sixteenth * 2) === sixteenth ? note.start + doc.swing * sixteenth : note.start;
+        const frame = frameOf(tick);
+        const lane = track.kind === 'drums' ? laneChannel.get(note.pitch) : undefined;
+        if (track.kind === 'drums' && !lane) continue;
+        const channel = lane ? lane.channel : channels[0];
+        const pitch = lane ? lane.pitch : note.pitch;
+        const choke = lane ? lane.choke : -1;
+        const articulation: NoteArticulation | undefined = track.kind === 'synth' && (note.glide || note.vib || note.bend)
+          ? { ...(note.glide ? { glide: true } : {}), ...(note.vib ? { vib: note.vib } : {}), ...(note.bend ? { bend: note.bend } : {}) } : undefined;
+        const length = Math.max(1, Math.round(note.length * this.framesPerTick));
+        const gateOf = (frames: number) => lane ? lane.gate : Math.max(1, frames);
+        if (note.flam) this.events.push({ frame: Math.max(0, frame - flam), channel, pitch, velocity: Math.max(1, Math.round(note.velocity * 0.55)), gate: gateOf(Math.min(flam, length)), choke });
+        const repeats = note.ret ?? 1;
+        // A retriggered note is split into equal hits; each plays like the note itself.
+        for (let hit = 0; hit < repeats; hit++) {
+          const at = frame + Math.round(hit * length / repeats);
+          const gate = repeats > 1 ? Math.max(1, Math.round(length / repeats)) : length;
+          this.events.push({ frame: at, channel, pitch, velocity: note.velocity, gate: gateOf(gate), choke, ...(articulation && hit === 0 ? { articulation } : {}) });
         }
       }
     });
     this.events.sort((a, b) => a.frame - b.frame || a.channel - b.channel || a.pitch - b.pitch);
-    this.mixer = new Mixer(sampleRate, settings, doc.master);
+    this.mixer = new BusMixer(sampleRate, settings, buses, doc.master, barTicks);
     this.songEnd = frameOf(doc.bars * barTicks);
     this.looping = options.loop === true;
     this.loopStart = doc.loop ? frameOf((doc.loop.from - 1) * barTicks) : 0;
@@ -283,8 +461,9 @@ class SongRenderer extends PullRenderer {
     while (this.next < this.events.length && this.events[this.next].frame <= song) {
       const event = this.events[this.next++];
       if (event.choke >= 0) this.mixer.channels[event.choke].silence();
-      this.mixer.channels[event.channel].noteOn(event.pitch, event.velocity, event.gate);
+      this.mixer.channels[event.channel].noteOn(event.pitch, event.velocity, event.gate, event.articulation);
     }
+    this.mixer.tick = song / this.framesPerTick;
     let count = QUANTUM - (this.mixer.position % QUANTUM);
     if (this.next < this.events.length) count = Math.min(count, this.events[this.next].frame - song);
     if (this.looping) {
@@ -310,7 +489,7 @@ export function createSongRenderer(doc: MusicDocument, sampleRate: number, optio
 }
 
 export function createRenderer(doc: AudioDocument, sampleRate: number, options: SongOptions = {}): PullRenderer {
-  return doc.kind === 'music' ? createSongRenderer(doc, sampleRate, options) : createSfxRenderer(doc, sampleRate);
+  return doc.kind === 'music' ? createSongRenderer(doc, sampleRate, options) : createSfxRenderer(doc, sampleRate, options);
 }
 
 /** Renders a finite renderer completely. Blocks the thread; servers slice long renders themselves. */

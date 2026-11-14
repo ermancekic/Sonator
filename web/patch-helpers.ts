@@ -62,16 +62,23 @@ export const PARAM_GROUPS: { id: ParamSpec['group']; label: string }[] = [
   { id: 'lfo', label: msg('LFO') },
   { id: 'filter', label: msg('Filter') },
   { id: 'fx', label: msg('Effekte') },
+  { id: 'seq', label: msg('Makros') },
   { id: 'out', label: msg('Ausgang') },
 ];
 
 /** Short labels for every parameter path; the group heading supplies the context. */
 export const PARAM_LABELS: Record<string, string> = {
   'osc1.wave': msg('Wellenform'), 'osc1.level': msg('Pegel'), 'osc1.semi': msg('Halbtöne'), 'osc1.detune': msg('Verstimmung'), 'osc1.duty': msg('Pulsbreite'),
+  'osc1.table': msg('Wellentabelle'), 'osc1.sample': msg('Sample'),
   'osc2.wave': msg('Wellenform'), 'osc2.level': msg('Pegel'), 'osc2.semi': msg('Halbtöne'), 'osc2.detune': msg('Verstimmung'), 'osc2.duty': msg('Pulsbreite'),
+  'osc2.table': msg('Wellentabelle'), 'osc2.sample': msg('Sample'),
   fm: msg('FM auf Oszillator 1'),
   'amp.attack': msg('Attack'), 'amp.decay': msg('Decay'), 'amp.sustain': msg('Sustain'), 'amp.release': msg('Release'),
   'pitchEnv.amount': msg('Hüllkurve'), 'pitchEnv.time': msg('Hüllkurvenzeit'),
+  'pitchEnv.target': msg('Hüllkurvenziel'), 'pitchEnv.curve': msg('Hüllkurvenform'), 'pitchEnv.repeat': msg('Hüllkurven-Wiederholung'), glide: msg('Glide'),
+  'seq.volume': msg('Lautstärke-Makro'), 'seq.pitch': msg('Tonhöhen-Makro'), 'seq.duty': msg('Pulsbreiten-Makro'), 'seq.rate': msg('Makro-Tempo'),
+  'seq.loop': msg('Makro-Schleife ab'), 'seq.release': msg('Makro-Release ab'),
+  'fx.phaser': msg('Phaser'), 'fx.phaserRate': msg('Phaser-Tempo'),
   'arp.steps': msg('Arpeggio-Schritte'), 'arp.rate': msg('Arpeggio-Tempo'), 'arp.loop': msg('Arpeggio wiederholen'),
   'lfo.shape': msg('Form'), 'lfo.rate': msg('Tempo'), 'lfo.delay': msg('Verzögerung'), 'lfo.pitch': msg('Vibrato'), 'lfo.amp': msg('Tremolo'),
   'lfo.cutoff': msg('Filter-Wobble'), 'lfo.duty': msg('Pulsbreiten-Modulation'),
@@ -83,6 +90,7 @@ export const PARAM_LABELS: Record<string, string> = {
 /** Names of enum values; technical ones (sine, lp) read better spelled out. */
 export const OPTION_LABELS: Record<string, string> = {
   sine: msg('Sinus'), triangle: msg('Dreieck'), saw: msg('Sägezahn'), square: msg('Rechteck'), noise: msg('Rauschen'), pink: msg('Rosa Rauschen'), lfsr: msg('Chip-Rauschen'),
+  table: msg('Wellentabelle'), sample: msg('Sample'),
   random: msg('Zufall'), off: msg('Aus'), lp: msg('Tiefpass'), hp: msg('Hochpass'), bp: msg('Bandpass'),
 };
 
@@ -104,10 +112,14 @@ export function envelopePoints(adsr: Adsr, steps = 48): [number, number][] {
   });
 }
 
-/** Parses "0, 7, 12" into arpeggio steps; null when the text is not a list of up to eight semitone offsets. */
-export function parseSteps(text: string): number[] | null {
+/**
+ * Parses "0, 7, 12" into a list of numbers; null when the text is not a list the parameter accepts. Without a spec it
+ * reads arpeggio steps: up to eight semitone offsets.
+ */
+export function parseSteps(text: string, spec?: Pick<ParamSpec, 'min' | 'max' | 'maxLength'>): number[] | null {
+  const min = spec?.min ?? -24, max = spec?.max ?? 24, length = spec?.maxLength ?? 8;
   const parts = text.split(/[\s,;]+/).filter(Boolean);
-  if (parts.length > 8) return null;
+  if (parts.length > length) return null;
   const steps = parts.map(Number);
-  return steps.every(step => Number.isFinite(step) && step >= -24 && step <= 24) ? steps : null;
+  return steps.every(step => Number.isFinite(step) && step >= min && step <= max) ? steps : null;
 }

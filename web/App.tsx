@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { MidiImportReport } from '../src/midi-import';
 import type {
   ApplyRequest, ApplyResult, Asset, AssetDetail, AssetKind, CreateAssetInput, EditScope, McpStatus, Operation, Patch, PresetCatalog, Project,
-  Revision, RevisionSummary, SoundProfile,
+  Revision, RevisionSummary, SampleInfo, SoundProfile,
 } from '../src/types';
-import { api, projectExportUrl, requestId } from './api';
+import { api, projectExportUrl, readFileBase64, requestId } from './api';
 import type { ApiError } from './api';
 import { AboutDialog, Brand, CreateDialog, DeleteDialog, Modal, ShortcutsDialog } from './dialogs';
 import type { CreateRequest } from './dialogs';
@@ -19,8 +20,12 @@ import { McpDialog, mcpLabel } from './McpDialog';
 import { MenuBar } from './MenuBar';
 import type { Menu, MenuEntry } from './MenuBar';
 import { MusicEditor } from './MusicEditor';
+import { player } from './player';
 import { ProfileDialog } from './ProfileDialog';
 import { ProjectBrowser } from './ProjectBrowser';
+import { SampleImportDialog, SamplesDialog } from './SampleDialogs';
+import { decodePreparedSamples, fileStem, type PreparedSamples } from './sample-helpers';
+import { serverEvents, type ServerEvent } from './server-events';
 import { SettingsDialog } from './SettingsDialog';
 import { loadSettings, resetPanelSizes, saveSettings } from './settings';
 import type { Settings, ToggleSetting } from './settings';
@@ -29,7 +34,9 @@ import { Alerts, AssetDetails, EditorHeading, EmptyEditor, HistoryList, ProfileS
 import { resolveShortcut } from './view-helpers';
 
 type Dialog = 'projects' | 'project' | 'asset' | 'variant' | 'delete-asset' | 'delete-project' | 'shortcuts' | 'mcp' | 'export' | 'settings'
-  | 'about' | 'profile' | null;
+  | 'about' | 'profile' | 'sample-import' | 'samples' | null;
+/** What POST /api/assets/:id/normalize and /balance report about the level they set. */
+interface LevelResult { revisionId: string; level: { gain: number; before: number | null; after: number | null; target: number; unit: string } }
 /** Dialogs that only show or change interface state, so they stay available while a request runs. */
 const PASSIVE_DIALOGS: Dialog[] = ['shortcuts', 'mcp', 'projects', 'settings', 'about'];
 /** Dialogs about the open asset or project; they close when it goes away. */
@@ -93,9 +100,14 @@ export default function App() {
   const [exportFormat, setExportFormat] = useState<ExportFormat | undefined>();
   const [externalChange, setExternalChange] = useState(0);
   const [, setEditorMenuSignature] = useState('');
+  const [samples, setSamples] = useState<SampleInfo[]>([]);
+  // The import opened from the samples dialog returns to it.
+  const [sampleImportReturn, setSampleImportReturn] = useState(false);
 
   const modalRef = useRef<HTMLElement>(null);
   const projectFileRef = useRef<HTMLInputElement>(null);
+  const midiFileRef = useRef<HTMLInputElement>(null);
+  const samplesLoad = useRef({ loading: false, again: false, list: '' });
   const modalTriggerRef = useRef<HTMLElement | null>(null);
   const noticeTimer = useRef(0);
   // Mirrors of state for callbacks that outlive a render, and counters that tell a current response from a stale one.
@@ -198,6 +210,34 @@ export default function App() {
     }
   }, []);
 
+  /**
+   * The project's samples: the list for the dialogs and patch editors, and their audio for the render worker. The
+   * audio is large, so it is fetched again only when a sample or its settings changed. Calls during a load run once after it.
+   */
+  const loadSamples = useLatest(async () => {
+    const state = samplesLoad.current;
+    if (state.loading) { state.again = true; return; }
+    const id = projectIdRef.current;
+    if (!id) return;
+    state.loading = true;
+    try {
+      const list = await api<SampleInfo[]>(`/projects/${id}/samples`);
+      if (id !== projectIdRef.current) { state.again = true; return; }
+      setSamples(list);
+      const key = `${id}:${JSON.stringify(list)}`;
+      if (key !== state.list) {
+        const prepared = await api<PreparedSamples>(`/projects/${id}/samples/prepared`);
+        if (id !== projectIdRef.current) { state.again = true; return; }
+        player.setSamples(prepared.signature, decodePreparedSamples(prepared));
+        state.list = key;
+      }
+    } catch { /* The samples stay as they are; the next change or reconnect loads them again. */ }
+    finally {
+      state.loading = false;
+      if (state.again) { state.again = false; void loadSamples(); }
+    }
+  });
+
   /** Shows a head revision. A fresh asset also forgets the history list of the one before. */
   const installDetail = useCallback((next: AssetDetail, fresh = false) => {
     detailRef.current = next;
@@ -264,6 +304,7 @@ export default function App() {
   }, []);
   useEffect(() => { void loadAssets(); }, [loadAssets]);
   useEffect(() => { attemptedAutoOpen.current = ''; setAssets([]); clearEditor(); }, [projectId, clearEditor]);
+  useEffect(() => { setSamples([]); void loadSamples(); }, [projectId, loadSamples]);
   // A project opens with its first asset.
   useEffect(() => {
     const first = assets[0];
@@ -326,13 +367,19 @@ export default function App() {
       refreshProjects();
       void reloadAssets();
       void refresh();
+      void loadSamples();
+      serverEvents.emit({ type: 'reconnected' });
       void api<McpStatus>('/mcp/status').then(status => { if (!disposed) setMcpStatus(status); }).catch(() => {});
     };
     events.onerror = () => setConnected(false);
     events.onmessage = event => {
       try {
-        const change = JSON.parse(event.data) as { type: string; projectId?: string; assetId?: string; status?: McpStatus };
+        const change = JSON.parse(event.data) as ServerEvent & { status?: McpStatus };
         if (change.type === 'mcp') { if (change.status) setMcpStatus(change.status); return; }
+        serverEvents.emit(change);
+        // Listening notes and saved idioms change no asset; their panels fetch them. Samples change how patches sound.
+        if (change.type === 'feedback' || change.type === 'idiom') return;
+        if (change.type === 'sample') { if (change.projectId === projectIdRef.current) void loadSamples(); return; }
         if (change.type === 'project-deleted') {
           refreshProjects();
           if (change.projectId === projectIdRef.current) { pending = false; ++assetListRequestId.current; setAssets([]); clearEditor(); }
@@ -355,7 +402,7 @@ export default function App() {
     // Deferred events survive a save or a gesture; no requests are made while idle.
     const deferred = window.setInterval(() => void refresh(), 500);
     return () => { disposed = true; window.clearInterval(deferred); events.close(); };
-  }, [reloadAssets, installDetail, loadHistory, clearEditor, flash]);
+  }, [reloadAssets, installDetail, loadHistory, clearEditor, flash, loadSamples]);
 
   const controlMcp = async (action: 'start' | 'stop') => {
     if (mcpBusy || !connected) return;
@@ -453,6 +500,41 @@ export default function App() {
   };
   const undo = useLatest(() => { const id = undoStack.at(-1); if (id && !viewingPast) void restore(id, 'undo'); });
   const redo = useLatest(() => { const id = redoStack.at(-1); if (id && !viewingPast) void restore(id, 'redo'); });
+
+  /** The server measures the render and sets the levels as one revision; undo returns to the levels before. */
+  const adjustLevels = useLatest(async (action: 'normalize' | 'balance'): Promise<boolean> => {
+    const before = detailRef.current;
+    if (!before || busyRef.current || loadingRef.current || viewingPast) return false;
+    const assetLoad = assetLoadId.current;
+    busyRef.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const { level } = await api<LevelResult>(`/assets/${before.asset.id}/${action}`, { expectedRevision: before.asset.headRevisionId, requestId: requestId() });
+      // The reply is compact; the new head comes with its document.
+      const next = await api<AssetDetail>(`/assets/${before.asset.id}`);
+      if (assetLoad !== assetLoadId.current) return false;
+      setUndoStack(stack => [...stack, before.asset.headRevisionId]);
+      setRedoStack([]);
+      installDetail(next);
+      void loadAssets();
+      void loadHistory(before.asset.id);
+      const values = { before: level.before ?? '–', after: level.after ?? '–', unit: level.unit };
+      flash(action === 'balance' ? t('Mix ausbalanciert, Lautheit {after} {unit}', values) : t('Pegel angeglichen: {before} → {after} {unit}', values));
+      return true;
+    } catch (e) {
+      if (assetLoad !== assetLoadId.current) return false;
+      setError((e as Error).message);
+      await recover(
+        before, assetLoad,
+        t('Das Asset wurde während der Anfrage geändert. Der aktuelle Stand ist geladen. Prüfe ihn, bevor du die Änderung wiederholst.'),
+      );
+      return false;
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  });
 
   /** Name and tags belong to the asset, not to a revision: no undo step, no history entry. */
   const updateAsset = async (changes: { name?: string; tags?: string[] }) => {
@@ -577,6 +659,38 @@ export default function App() {
     }
   };
 
+  /** A MIDI file becomes a new song of the open project, which then opens. */
+  const importMidi = async (file?: File) => {
+    const target = projectIdRef.current;
+    if (!file || !target || busyRef.current || loadingRef.current) return;
+    const assetLoad = assetLoadId.current;
+    busyRef.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const data = await readFileBase64(file);
+      const { import: report, ...next } = await api<AssetDetail & { import: MidiImportReport }>(`/projects/${target}/import-midi`, {
+        name: (fileStem(file.name) || 'MIDI').slice(0, 160), data,
+      });
+      if (assetLoad !== assetLoadId.current || next.asset.projectId !== projectIdRef.current) return;
+      installDetail(next, true);
+      setUndoStack([]);
+      setRedoStack([]);
+      if (kindFilter && kindFilter !== next.asset.kind) setKindFilter('');
+      else void loadAssets();
+      void loadHistory(next.asset.id);
+      const summary = t('MIDI importiert: {tracks} Spuren, {bars} Takte, {key}', { tracks: report.tracks.length, bars: report.bars, key: report.key });
+      flash(report.droppedNotes ? `${summary} · ${t('{count} Noten ausgelassen', { count: report.droppedNotes })}` : summary);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+      if (midiFileRef.current) midiFileRef.current.value = '';
+    }
+  };
+  const openSampleImport = (fromList: boolean) => { setSampleImportReturn(fromList); showDialog('sample-import'); };
+
   const importProject = async (file?: File) => {
     if (!file || busyRef.current || loadingRef.current) return;
     busyRef.current = true;
@@ -689,6 +803,10 @@ export default function App() {
       { label: t('Neuer Song …'), disabled: !project || busy, action: () => openCreate('asset', 'music') },
       { label: t('Variante erstellen …'), disabled: !detail || !ready, action: () => openCreate('variant') },
       'separator',
+      { label: t('MIDI importieren …'), disabled: !project || busy, action: () => midiFileRef.current?.click() },
+      { label: t('Sample importieren …'), disabled: !project || busy, action: () => openSampleImport(false) },
+      { label: t('Samples …'), disabled: !project || busy, action: () => showDialog('samples') },
+      'separator',
       { label: t('Projekte …'), action: () => showDialog('projects') },
       { label: t('Projekt importieren …'), disabled: busy, action: () => projectFileRef.current?.click() },
       { label: t('Projekt exportieren'), disabled: !project, action: exportProject },
@@ -776,7 +894,8 @@ export default function App() {
     editorProps = {
       project, presets, detail,
       document: viewRevision?.document ?? detail.revision.document,
-      editable, busy, apply, undo, redo, canUndo, canRedo, settings, externalChange,
+      revisionId: viewRevision?.id ?? detail.asset.headRevisionId,
+      samples, editable, busy, apply, adjustLevels, undo, redo, canUndo, canRedo, settings, externalChange,
       setMenus, setShortcuts, holdExternalChanges, saveInstrument, slots,
     };
   }
@@ -841,6 +960,35 @@ export default function App() {
       hidden
       onChange={event => void importProject(event.target.files?.[0])}
     />
+    <input
+      ref={midiFileRef}
+      type="file"
+      accept="audio/midi,audio/x-midi,.mid,.midi"
+      hidden
+      onChange={event => void importMidi(event.target.files?.[0])}
+    />
+    {dialog === 'sample-import' && project && <Modal modalRef={modalRef} labelledBy="sample-import-title" onDismiss={closeDialog}>
+      <SampleImportDialog
+        key={project.id}
+        projectId={project.id}
+        onImported={sample => {
+          void loadSamples();
+          flash(t('Sample {name} importiert', { name: sample.name }));
+          if (dialogRef.current === 'sample-import') setDialog(sampleImportReturn ? 'samples' : null);
+        }}
+        onClose={() => setDialog(sampleImportReturn ? 'samples' : null)}
+      />
+    </Modal>}
+    {dialog === 'samples' && project && <Modal modalRef={modalRef} labelledBy="samples-title" className="samples-modal" onDismiss={closeDialog}>
+      <SamplesDialog
+        key={project.id}
+        project={project}
+        samples={samples}
+        onImport={() => openSampleImport(true)}
+        onChanged={() => void loadSamples()}
+        onClose={closeDialog}
+      />
+    </Modal>}
     {dialog === 'shortcuts' && <Modal modalRef={modalRef} labelledBy="shortcuts-title" className="shortcuts-modal" onDismiss={closeDialog}>
       <ShortcutsDialog onClose={closeDialog}/>
     </Modal>}

@@ -222,3 +222,122 @@ export function drive(buffer: Float32Array, count: number, amount: number) {
   const post = 1 / tanh(pre);
   for (let i = 0; i < count; i++) buffer[i] = tanh(buffer[i] * pre) * post;
 }
+
+/**
+ * Four first-order allpass stages swept by a sine LFO between 200 Hz and 3 kHz, mixed with the dry signal: the
+ * moving notches of a classic phaser. Mono, in place; the sweep moves once per call (at most one control quantum).
+ */
+export class Phaser {
+  private readonly state = new Float64Array(8);
+  private phase = 0;
+  private feedback = 0;
+  constructor(private readonly sampleRate: number, private readonly depth: number, private readonly rate: number) {}
+
+  process(buffer: Float32Array, count: number) {
+    const { state, depth } = this;
+    const sweep = 0.5 - 0.5 * Math.cos(TAU * this.phase);
+    const frequency = 200 * Math.pow(15, sweep);
+    const t = Math.tan(Math.PI * Math.min(frequency, this.sampleRate * 0.45) / this.sampleRate);
+    const a = (t - 1) / (t + 1);
+    const dry = 1 - 0.5 * depth, wet = 0.5 * depth;
+    let feedback = this.feedback;
+    for (let i = 0; i < count; i++) {
+      let x = buffer[i] + feedback * 0.4;
+      for (let stage = 0; stage < 4; stage++) {
+        const previousIn = state[stage * 2], previousOut = state[stage * 2 + 1];
+        const y = a * x + previousIn - a * previousOut;
+        state[stage * 2] = x; state[stage * 2 + 1] = y;
+        x = y;
+      }
+      feedback = x;
+      buffer[i] = buffer[i] * dry + x * wet;
+    }
+    this.feedback = feedback;
+    this.phase += this.rate * count / this.sampleRate;
+    if (this.phase >= 1) this.phase -= Math.floor(this.phase);
+  }
+}
+
+/** One RBJ biquad section with independent left and right state. */
+class Biquad {
+  private b0 = 1; private b1 = 0; private b2 = 0; private a1 = 0; private a2 = 0;
+  private readonly z = new Float64Array(4);
+  constructor(kind: 'lowshelf' | 'peak' | 'highshelf', sampleRate: number, frequency: number, gainDb: number, q = 0.707) {
+    const A = Math.pow(10, gainDb / 40);
+    const w0 = TAU * Math.min(frequency, sampleRate * 0.45) / sampleRate;
+    const cosw = Math.cos(w0), sinw = Math.sin(w0);
+    let b0: number, b1: number, b2: number, a0: number, a1: number, a2: number;
+    if (kind === 'peak') {
+      const alpha = sinw / (2 * q);
+      b0 = 1 + alpha * A; b1 = -2 * cosw; b2 = 1 - alpha * A; a0 = 1 + alpha / A; a1 = -2 * cosw; a2 = 1 - alpha / A;
+    } else {
+      const alpha = sinw / 2 * Math.SQRT2;
+      const root = 2 * Math.sqrt(A) * alpha;
+      if (kind === 'lowshelf') {
+        b0 = A * ((A + 1) - (A - 1) * cosw + root); b1 = 2 * A * ((A - 1) - (A + 1) * cosw); b2 = A * ((A + 1) - (A - 1) * cosw - root);
+        a0 = (A + 1) + (A - 1) * cosw + root; a1 = -2 * ((A - 1) + (A + 1) * cosw); a2 = (A + 1) + (A - 1) * cosw - root;
+      } else {
+        b0 = A * ((A + 1) + (A - 1) * cosw + root); b1 = -2 * A * ((A - 1) + (A + 1) * cosw); b2 = A * ((A + 1) + (A - 1) * cosw - root);
+        a0 = (A + 1) - (A - 1) * cosw + root; a1 = 2 * ((A - 1) - (A + 1) * cosw); a2 = (A + 1) - (A - 1) * cosw - root;
+      }
+    }
+    this.b0 = b0 / a0; this.b1 = b1 / a0; this.b2 = b2 / a0; this.a1 = a1 / a0; this.a2 = a2 / a0;
+  }
+  process(left: Float32Array, right: Float32Array, count: number) {
+    const { b0, b1, b2, a1, a2, z } = this;
+    let l1 = z[0], l2 = z[1], r1 = z[2], r2 = z[3];
+    for (let i = 0; i < count; i++) {
+      const x = left[i];
+      const y = b0 * x + l1;
+      l1 = b1 * x - a1 * y + l2; l2 = b2 * x - a2 * y;
+      left[i] = y;
+      const xr = right[i];
+      const yr = b0 * xr + r1;
+      r1 = b1 * xr - a1 * yr + r2; r2 = b2 * xr - a2 * yr;
+      right[i] = yr;
+    }
+    z[0] = l1; z[1] = l2; z[2] = r1; z[3] = r2;
+  }
+}
+
+/** Three-band EQ for a stereo bus: low shelf, peak, high shelf. Bands at 0 dB are skipped. In place. */
+export class Eq {
+  private readonly bands: Biquad[] = [];
+  constructor(sampleRate: number, settings: { lowGain: number; lowFreq: number; midGain: number; midFreq: number; midQ: number; highGain: number; highFreq: number }) {
+    if (settings.lowGain !== 0) this.bands.push(new Biquad('lowshelf', sampleRate, settings.lowFreq, settings.lowGain));
+    if (settings.midGain !== 0) this.bands.push(new Biquad('peak', sampleRate, settings.midFreq, settings.midGain, settings.midQ));
+    if (settings.highGain !== 0) this.bands.push(new Biquad('highshelf', sampleRate, settings.highFreq, settings.highGain));
+  }
+  process(left: Float32Array, right: Float32Array, count: number) { for (const band of this.bands) band.process(left, right, count); }
+}
+
+/** Feed-forward stereo-linked compressor with a 6 dB soft knee and makeup gain. In place. */
+export class Compressor {
+  private envelope = 0;
+  private readonly attack: number;
+  private readonly release: number;
+  private readonly makeup: number;
+  /** Largest gain reduction so far in dB. */
+  maxReductionDb = 0;
+  constructor(sampleRate: number, private readonly settings: { threshold: number; ratio: number; attack: number; release: number; makeup: number }) {
+    this.attack = exp(-1 / (Math.max(0.0005, settings.attack) * sampleRate));
+    this.release = exp(-1 / (Math.max(0.01, settings.release) * sampleRate));
+    this.makeup = Math.pow(10, settings.makeup / 20);
+  }
+  process(left: Float32Array, right: Float32Array, count: number) {
+    const { threshold, ratio } = this.settings;
+    const knee = 6, slope = 1 - 1 / ratio;
+    let envelope = this.envelope, maxReduction = this.maxReductionDb;
+    for (let i = 0; i < count; i++) {
+      const peak = Math.max(Math.abs(left[i]), Math.abs(right[i]));
+      envelope = peak > envelope ? this.attack * envelope + (1 - this.attack) * peak : this.release * envelope + (1 - this.release) * peak;
+      const level = envelope > 1e-6 ? 20 * Math.log10(envelope) : -120;
+      const over = level - threshold;
+      const reduction = over <= -knee / 2 ? 0 : over >= knee / 2 ? over * slope : slope * (over + knee / 2) ** 2 / (2 * knee);
+      if (reduction > maxReduction) maxReduction = reduction;
+      const gain = Math.pow(10, -reduction / 20) * this.makeup;
+      left[i] *= gain; right[i] *= gain;
+    }
+    this.envelope = envelope; this.maxReductionDb = maxReduction;
+  }
+}

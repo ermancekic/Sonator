@@ -1,0 +1,159 @@
+/* Sample import and the samples of a project. Colours come from styles.css. */
+
+.modal.samples-modal {
+  width: min(640px, calc(100vw - 32px));
+}
+
+.samples-dialog .shortcuts-heading {
+  margin-bottom: 14px;
+}
+
+.sample-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: min(58vh, 560px);
+  margin: 0;
+  padding: 0 4px 0 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.sample-row {
+  border: 1px solid transparent;
+  border-radius: 7px;
+}
+
+.sample-row.open {
+  border-color: var(--line-group);
+  background: #172126;
+}
+
+.sample-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+}
+
+.sample-head .icon-button {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.sample-head .icon-button svg {
+  width: 15px;
+  height: 15px;
+}
+
+.sample-title {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 3px 4px;
+  border-radius: 5px;
+  text-align: left;
+}
+
+.sample-title:hover {
+  background: #202a2f;
+}
+
+.sample-title strong {
+  overflow: hidden;
+  color: var(--text-body);
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sample-title small {
+  overflow: hidden;
+  color: var(--muted-3);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sample-confirm {
+  display: flex;
+  gap: 10px;
+  padding: 0 4px;
+}
+
+.sample-warning {
+  margin: 0 10px 8px 40px;
+  color: var(--warn);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.sample-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  padding: 6px 12px 12px 40px;
+}
+
+.sample-form .wide {
+  grid-column: 1 / -1;
+}
+
+/* Compact fields: the dialog's own form rules make labels and inputs large. */
+.sample-form .sample-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  color: var(--label);
+  font-size: 11px;
+}
+
+.sample-field small {
+  color: var(--muted-3);
+}
+
+.sample-form .sample-field input:not([type="checkbox"]) {
+  height: 30px;
+  padding: 0 7px;
+  font-size: 12px;
+}
+
+.sample-field input:disabled {
+  opacity: 0.5;
+}
+
+.sample-form .sample-field.sample-loop {
+  flex-direction: row;
+  align-items: center;
+  margin: 2px 0 0;
+  color: var(--code);
+  font-size: 12px;
+}
+
+.sample-form .sample-loop input {
+  height: auto;
+}
+
+.sample-form .form-hint-muted,
+.sample-form .form-error {
+  margin: 0;
+  font-size: 11px;
+}
+
+.sample-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .sample-form {
+    grid-template-columns: 1fr;
+    padding-left: 12px;
+  }
+}

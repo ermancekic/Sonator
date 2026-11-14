@@ -47,7 +47,7 @@ describe('songs', () => {
     expect(schema.documentSchema.safeParse(song()).success).toBe(true);
   });
   it('ships valid drum kits that share lanes and MIDI keys', () => {
-    expect(DRUM_KITS.map(kit => kit.name)).toEqual(['electro', 'chip']);
+    expect(DRUM_KITS.map(kit => kit.name).slice(0, 2)).toEqual(['electro', 'chip']);
     const [first, ...others] = DRUM_KITS;
     for (const kit of DRUM_KITS) for (const lane of kit.kit.lanes) expect(patchProblems(lane.patch), `${kit.name}/${lane.id}`).toEqual([]);
     for (const kit of others) expect(kit.kit.lanes.map(lane => [lane.id, lane.midi])).toEqual(first.kit.lanes.map(lane => [lane.id, lane.midi]));

@@ -18,6 +18,10 @@ const paths: Record<string, ReactNode> = {
   folder: <path d="M2 6h8l2 3h10v12H2Z"/>,
   tag: <><path d="M3 12V4h8l10 10-8 8Z"/><circle cx="7.5" cy="8.5" r="1.5"/></>,
   history: <><path d="M3 11a9 9 0 1 1 3 8M3 3v8h8"/><path d="M12 7v6l4 2"/></>,
+  message: <><path d="M4 4h16v12H10l-6 4Z"/><path d="M8 8.5h8M8 12h5"/></>,
+  crosshair: <><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></>,
+  'thumb-up': <><path d="M7 10v11H3V10Z"/><path d="m7 10 4-7c1.4 0 2.5 1.1 2.5 2.5V9h5.2a2 2 0 0 1 2 2.4l-1.4 7.4a2.6 2.6 0 0 1-2.5 2.2H7"/></>,
+  'thumb-down': <><path d="M7 14V3H3v11Z"/><path d="m7 14 4 7c1.4 0 2.5-1.1 2.5-2.5V15h5.2a2 2 0 0 0 2-2.4l-1.4-7.4A2.6 2.6 0 0 0 16.8 3H7"/></>,
   // Arrows
   arrow: <path d="m7 14 5-5 5 5"/>,
   selector: <path d="m8 9 4-4 4 4M8 15l4 4 4-4"/>,

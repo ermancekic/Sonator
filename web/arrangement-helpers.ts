@@ -41,13 +41,13 @@ export function moveClip(track: Track, fromBar: number, toBar: number, songBars:
 
 export const removeClip = (track: Track, bar: number): Clip[] => track.clips.filter(clip => clip.bar !== bar);
 
-/** A copy of a clip at the first place after it where it fits. */
+/** A copy of a clip, with its transposition, at the first place after it where it fits. */
 export function duplicateClip(track: Track, bar: number, songBars: number): { clips: Clip[]; bar: number } | null {
   const clip = track.clips.find(entry => entry.bar === bar);
   if (!clip) return null;
   const length = lengthOf(track, clip.patternId);
   for (let candidate = bar + length; candidate + length - 1 <= songBars; candidate++) {
-    if (fits(track, length, candidate, songBars)) return { clips: sorted([...track.clips, { bar: candidate, patternId: clip.patternId }]), bar: candidate };
+    if (fits(track, length, candidate, songBars)) return { clips: sorted([...track.clips, { ...clip, bar: candidate }]), bar: candidate };
   }
   return null;
 }

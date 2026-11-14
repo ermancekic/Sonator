@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { AssetDetail, AudioDocument, EditScope, Operation, Patch, PresetCatalog, Project } from '../src/types';
+import type { AssetDetail, AudioDocument, EditScope, Operation, Patch, PresetCatalog, Project, SampleInfo } from '../src/types';
 import type { Menu } from './MenuBar';
 import type { Settings } from './settings';
 import type { Shortcut } from './view-helpers';
@@ -40,11 +40,20 @@ export interface EditorProps<D extends AudioDocument = AudioDocument> {
   detail: AssetDetail;
   /** What to show: the viewed past revision or the head document. */
   document: D;
+  /** The ID of the revision on screen: a past one or the head. */
+  revisionId: string;
+  /** The project's samples, for oscillators that play one. */
+  samples: SampleInfo[];
   /** False while viewing a past revision or while a request is running. */
   editable: boolean;
   busy: boolean;
   /** Saves operations as one revision; resolves to true on success. The scope defaults to FULL_SCOPE. */
   apply(operations: Operation[], label: string, editScope?: EditScope): Promise<boolean>;
+  /**
+   * Lets the server measure and set levels as one revision with an undo step: normalize brings the master to the
+   * project's loudness target, balance also sets the track volumes by role (songs only). Resolves to true on success.
+   */
+  adjustLevels(action: 'normalize' | 'balance'): Promise<boolean>;
   undo(): void;
   redo(): void;
   canUndo: boolean;

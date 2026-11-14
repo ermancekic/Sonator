@@ -1,4 +1,4 @@
-// Browser-safe WAV (RIFF PCM) writer and reader.
+// Browser-safe WAV (RIFF) writer and reader.
 
 export interface WavOptions {
   bitDepth?: 16 | 24;
@@ -52,29 +52,51 @@ export function encodeWav(left: Float32Array, right: Float32Array, sampleRate: n
 
 export interface DecodedWav { sampleRate: number; channels: number; bitDepth: number; frames: number; left: Float32Array; right: Float32Array; loop?: { start: number; end: number } }
 
-/** Reads 16- and 24-bit PCM WAV files as written by encodeWav (and most other tools). */
+const PCM = 1, FLOAT = 3, EXTENSIBLE = 0xfffe;
+/** Bytes 4-15 of the KSDATAFORMAT_SUBTYPE GUIDs; the first four hold the format code (1 PCM, 3 float). */
+const SUBTYPE_TAIL = [0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71];
+
+/**
+ * Reads PCM (8-bit unsigned up to 32-bit) and IEEE float (32 or 64 bit) WAV files, also as WAVE_FORMAT_EXTENSIBLE.
+ * Integers are scaled so full positive scale is 1, as encodeWav writes it; floats pass through, NaN and infinity as 0.
+ * Of more than two channels the first two are read. channels and bitDepth report the source.
+ */
 export function decodeWav(bytes: Uint8Array): DecodedWav {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const tag = (offset: number) => String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]);
   if (bytes.length < 44 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('WAV_FORMAT: Not a RIFF/WAVE file.');
-  let sampleRate = 0, channels = 0, bitDepth = 0, dataOffset = -1, dataBytes = 0;
+  let format = 0, sampleRate = 0, channels = 0, container = 0, bitDepth = 0, dataOffset = -1, dataBytes = 0;
   let loop: DecodedWav['loop'];
   for (let offset = 12; offset + 8 <= bytes.length;) {
     const id = tag(offset), size = view.getUint32(offset + 4, true), body = offset + 8;
-    if (id === 'fmt ') {
-      if (view.getUint16(body, true) !== 1) throw new Error('WAV_FORMAT: Only PCM WAV files are supported.');
-      channels = view.getUint16(body + 2, true); sampleRate = view.getUint32(body + 4, true); bitDepth = view.getUint16(body + 14, true);
+    if (id === 'fmt ' && size >= 16 && body + 16 <= bytes.length) {
+      format = view.getUint16(body, true); channels = view.getUint16(body + 2, true); sampleRate = view.getUint32(body + 4, true);
+      // Samples fill whole bytes, so 20-bit samples sit left-aligned in three.
+      bitDepth = view.getUint16(body + 14, true); container = Math.ceil(bitDepth / 8) * 8;
+      if (format === EXTENSIBLE) {
+        // The extension names the format in a GUID and may count fewer valid bits than each sample holds.
+        const known = size >= 40 && body + 40 <= bytes.length && SUBTYPE_TAIL.every((value, i) => bytes[body + 28 + i] === value);
+        format = known ? view.getUint32(body + 24, true) : 0;
+        const valid = known ? view.getUint16(body + 18, true) : 0;
+        if (valid > 0 && valid < bitDepth) bitDepth = valid;
+      }
     } else if (id === 'data') { dataOffset = body; dataBytes = Math.min(size, bytes.length - body); }
-    else if (id === 'smpl' && size >= 60 && view.getUint32(body + 28, true) > 0) loop = { start: view.getUint32(body + 44, true), end: view.getUint32(body + 48, true) + 1 };
+    else if (id === 'smpl' && size >= 60 && body + 52 <= bytes.length && view.getUint32(body + 28, true) > 0) loop = { start: view.getUint32(body + 44, true), end: view.getUint32(body + 48, true) + 1 };
     offset = body + size + (size & 1);
   }
-  if (dataOffset < 0 || !channels || (bitDepth !== 16 && bitDepth !== 24)) throw new Error('WAV_FORMAT: Missing fmt or data chunk, or unsupported bit depth.');
-  const bytesPerSample = bitDepth / 8;
+  if (dataOffset < 0 || !channels) throw new Error('WAV_FORMAT: Missing fmt or data chunk.');
+  const float = format === FLOAT && (container === 32 || container === 64);
+  if (!float && !(format === PCM && container >= 8 && container <= 32)) throw new Error('WAV_FORMAT: Only PCM (8 to 32 bit) and IEEE float (32 or 64 bit) WAV files are supported.');
+  const bytesPerSample = container / 8;
   const frames = Math.floor(dataBytes / (channels * bytesPerSample));
   const left = new Float32Array(frames), right = new Float32Array(frames);
-  const read = (offset: number) => bitDepth === 16
-    ? view.getInt16(offset, true) / 32767
-    : ((bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16)) << 8 >> 8) / 8388607;
+  const finite = (value: number) => Number.isFinite(value) ? value : 0;
+  const read: (offset: number) => number = float
+    ? container === 32 ? offset => finite(view.getFloat32(offset, true)) : offset => finite(view.getFloat64(offset, true))
+    : container === 8 ? offset => (bytes[offset] - 128) / 127 // 8-bit WAV is unsigned around 128
+    : container === 16 ? offset => view.getInt16(offset, true) / 32767
+    : container === 24 ? offset => ((bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16)) << 8 >> 8) / 8388607
+    : offset => view.getInt32(offset, true) / 2147483647;
   for (let i = 0; i < frames; i++) {
     const base = dataOffset + i * channels * bytesPerSample;
     left[i] = read(base);
