@@ -2,7 +2,7 @@
 // each finding as the change that would fix it. Findings are hints, not verdicts: a deliberate exception is fine.
 import { PPQ, type CriticFinding, type MusicDocument, type Track, type TrackRole } from './types.js';
 import { chordAt, ticksPerBar, type ChordSpan, type TimelineNote } from './timeline.js';
-import { nameChord, noteName, parseChord, romanNumeral, keySpelling, type ParsedChord } from './theory.js';
+import { nameChord, noteName, parseChord, pitchClass, keySpelling, type ParsedChord } from './theory.js';
 
 export interface CriticStem { id: string; rmsDb: number; bandsDb: number[] }
 export interface CriticInput {
@@ -61,11 +61,14 @@ export function trackRoles(doc: MusicDocument, timelines: Map<string, TimelineNo
   return roles;
 }
 
-/** Ticks inside a bar that carry the metre's weight: beat 1, and the middle of even or compound bars. */
+/**
+ * Ticks inside a bar that carry the metre's weight: beat 1, and the middle of even bars. Compound metres count dotted
+ * quarters: 6/8 and 12/8 weigh the first and the middle one (beats 1 and 3 of 12/8, like 1 and 3 of 4/4), 9/8 all three.
+ */
 function strongTicks(doc: MusicDocument): number[] {
   const [beats, unit] = doc.timeSignature;
   const beat = PPQ * 4 / unit;
-  if (unit === 8 && beats % 3 === 0) return Array.from({ length: beats / 3 }, (_, index) => index * 3 * beat);
+  if (unit === 8 && beats % 3 === 0) return beats % 6 === 0 ? [0, beats / 2 * beat] : Array.from({ length: beats / 3 }, (_, index) => index * 3 * beat);
   if (beats % 2 === 0 && beats >= 4) return [0, beats / 2 * beat];
   return [0];
 }
@@ -109,6 +112,19 @@ export function critique(input: CriticInput): Critique {
     return chord;
   };
   const trackOf = (role: TrackRole) => [...roles].find(([, value]) => value === role)?.[0];
+  // Where each chord begins: every change of the chord track (a repeated symbol goes on with the chord), or without one
+  // every half bar where the harmony of the other tracks takes a new root.
+  const chordStarts = (exclude: string): number[] => {
+    if (spans.length) return spans.filter((span, index) => span.chord && !(index > 0 && spans[index - 1].end === span.start && spans[index - 1].chord?.name === span.chord.name)).map(span => span.start);
+    const starts: number[] = [];
+    let previous: ParsedChord | null = null;
+    for (let tick = 0; tick < doc.bars * barTicks; tick += barTicks / 2) {
+      const chord = chordAtTick(tick, exclude);
+      if (chord && chord.root !== previous?.root) starts.push(tick);
+      previous = chord;
+    }
+    return starts;
+  };
 
   // --- melody ---------------------------------------------------------------------------------------------------------
   const melodyId = trackOf('melody');
@@ -157,20 +173,21 @@ export function critique(input: CriticInput): Critique {
       find('STRONG_BEAT_NONCHORD', `The melody (${melodyId}) lands on non-chord tones on ${checked - fitting} of ${checked} strong beats (${misses.slice(0, 4).map(miss => miss.text).join(', ')}). Put chord tones on the strong beats and let the other notes pass between them.`, melodyId, misses.map(miss => miss.bar));
     }
 
-    // Breathing: the longest run of bars without a rest of at least a beat.
-    const sounding = new Uint8Array(doc.bars * barTicks / (beat / 4));
-    const cell = beat / 4;
+    // Breathing: the longest run of bars without a rest of a quarter note or more, in every metre (an eighth rest in 6/8
+    // is a beat, but no breath). Counted in sixteenths.
+    const cell = PPQ / 4;
+    const sounding = new Uint8Array(doc.bars * barTicks / cell);
     for (const note of notes) for (let t = Math.floor(note.start / cell); t < Math.min(sounding.length, Math.ceil((note.start + note.length) / cell)); t++) sounding[t] = 1;
     const active = new Set(notes.map(note => note.bar));
     let run = 0, longest = 0, runStart = 0, longestStart = 0;
     let gap = 0;  // A rest that straddles the bar line counts too
     for (let bar = 1; bar <= doc.bars; bar++) {
       let rested = !active.has(bar);
-      for (let t = (bar - 1) * barTicks / cell; t < bar * barTicks / cell; t++) { gap = sounding[t] ? 0 : gap + 1; if (gap >= 4) rested = true; }
+      for (let t = (bar - 1) * barTicks / cell; t < bar * barTicks / cell; t++) { gap = sounding[t] ? 0 : gap + 1; if (gap >= PPQ / cell) rested = true; }
       if (rested) run = 0; else { if (run === 0) runStart = bar; run++; if (run > longest) { longest = run; longestStart = runStart; } }
     }
     metrics.longestPhraseBars = longest;
-    if (longest >= 5) find('NO_BREATH', `The melody (${melodyId}) plays bars ${longestStart}-${longestStart + longest - 1} without a rest of a beat. Leave rests between phrases so the melody can breathe.`, melodyId);
+    if (longest >= 5) find('NO_BREATH', `The melody (${melodyId}) plays bars ${longestStart}-${longestStart + longest - 1} without a rest of a quarter note or longer. Leave rests between phrases so the melody can breathe.`, melodyId);
 
     // Motifs: a bar is reused when its rhythm or its interval shape returns somewhere else.
     const shapes = new Map<number, { rhythm: string; contour: string; exact: string }>();
@@ -195,21 +212,21 @@ export function critique(input: CriticInput): Critique {
     const notes = timelines.get(bassId)!;
     let checked = 0, rooted = 0;
     const misses: { bar: number; text: string }[] = [];
-    for (let bar = 1; bar <= doc.bars; bar++) {
-      const downbeat = (bar - 1) * barTicks;
-      const chord = chordAtTick(downbeat, bassId);
-      const under = notes.filter(note => note.start <= downbeat + beat / 4 && note.start + note.length > downbeat);
+    // The bass is judged where each chord begins; while the chord lasts it may move on (root, then fifth in a waltz).
+    for (const start of chordStarts(bassId)) {
+      const chord = chordAtTick(start, bassId);
+      const under = notes.filter(note => note.start <= start + beat / 4 && note.start + note.length > start);
       if (!chord || !under.length) continue;
       const lowest = under.reduce((low, note) => note.pitch < low.pitch ? note : low, under[0]);
       checked++;
       // Without a chord track, the bass may itself be the root of what sounds (F under Am is Fmaj7).
-      const full = spans.length ? null : chordAtTick(downbeat);
+      const full = spans.length ? null : chordAtTick(start);
       if (lowest.pitch % 12 === chord.bass || lowest.pitch % 12 === chord.root || (full !== null && lowest.pitch % 12 === full.root)) rooted++;
-      else misses.push({ bar, text: `${name(lowest.pitch)} under ${chord.name}` });
+      else misses.push({ bar: Math.floor(start / barTicks) + 1, text: `${name(lowest.pitch)} under ${chord.name}` });
     }
     metrics.bassTrack = bassId;
     metrics.bassRootPct = checked ? percent(rooted, checked) : null;
-    if (checked >= 4 && rooted / checked < 0.6) find('BASS_ROOT', `The bass (${bassId}) starts ${checked - rooted} of ${checked} bars on a note that is not the root (${misses.slice(0, 3).map(miss => miss.text).join(', ')}). Play the root on beat 1 for a clear harmony, or name the inversion in the chord track (for example Am/C).`, bassId, misses.map(miss => miss.bar));
+    if (checked >= 4 && rooted / checked < 0.6) find('BASS_ROOT', `The bass (${bassId}) plays a note other than the root where ${checked - rooted} of ${checked} chords begin (${misses.slice(0, 3).map(miss => miss.text).join(', ')}). Play the root where each chord begins for a clear harmony, or name the inversion in the chord track (for example Am/C).`, bassId, misses.map(miss => miss.bar));
     const high = notes.filter(note => note.pitch > 60).length;
     if (notes.length >= 8 && high / notes.length > 0.2) find('BASS_HIGH', `The bass (${bassId}) plays ${percent(high, notes.length)} % of its notes above C4; it gets in the way of the harmony there. Keep it mostly below C3.`, bassId);
   }
@@ -263,8 +280,12 @@ export function critique(input: CriticInput): Critique {
         const smaller = Math.max(3, Math.min(xh - xl, yh - yl));
         if (overlap < smaller * 0.6) continue;
         const xs = new Set(x.map(note => note.start)), ys = new Set(y.map(note => note.start));
-        const shared = [...xs].filter(start => ys.has(start)).length;
-        if (shared / new Set([...xs, ...ys]).size >= 0.6) clashBars.push(bar);
+        const shared = [...xs].filter(start => ys.has(start));
+        if (shared.length / new Set([...xs, ...ys]).size < 0.6) continue;
+        // Two lines a third or a sixth apart at most shared onsets are one harmonised line, not two parts that blur.
+        const top = (notes: TimelineNote[], start: number) => Math.max(...notes.filter(note => note.start === start).map(note => note.pitch));
+        const parallel = shared.filter(start => [3, 4, 8, 9].includes(Math.abs(top(x, start) - top(y, start)) % 12)).length;
+        if (parallel < shared.length * 0.75) clashBars.push(bar);
       }
       if (clashBars.length >= 4) find('REGISTER_CLASH', `${pitchedIds[a]} and ${pitchedIds[b]} play in the same register with the same rhythm in ${clashBars.length} bars; they blur into one part. Move one of them by an octave or give it a contrasting rhythm.`, pitchedIds[b], clashBars);
     }
@@ -292,11 +313,11 @@ export function critique(input: CriticInput): Critique {
     const lastBar = doc.loop.to;
     const end = lastBar * barTicks - 1;
     const chord = chordAtTick(end);
-    const roman = chord ? romanNumeral(chord.name, doc.key) : '';
     const melody = timelines.get(melodyId)!;
     const lastStart = Math.max(-1, ...melody.filter(note => note.start < lastBar * barTicks).map(note => note.start));
     const held = melody.find(note => note.start === lastStart && note.start + note.length >= lastBar * barTicks - beat / 2 && note.length >= barTicks / 2);
-    if (/^(I|i)(maj7|7|6|add9)?$/.test(roman) && held) find('LOOP_CADENCE', `The loop ends in bar ${lastBar} on the tonic (${chord!.name}) with a held melody note, so it sounds finished instead of leading back. End on V or add a pickup into bar ${doc.loop.from}.`, melodyId, [lastBar]);
+    // Every chord on the tonic root is home: I, i, I5, Isus4, Imaj9, i7, I7.
+    if (chord && chord.root === pitchClass(doc.key.tonic) && held) find('LOOP_CADENCE', `The loop ends in bar ${lastBar} on the tonic (${chord.name}) with a held melody note, so it sounds finished instead of leading back. End on V or add a pickup into bar ${doc.loop.from}.`, melodyId, [lastBar]);
   }
   const loud = input.energyDb.filter(db => db > -60);
   if (doc.bars >= 16 && loud.length >= 12) {

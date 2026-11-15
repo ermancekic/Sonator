@@ -2,7 +2,9 @@
 // program, drums mapped onto the kit lanes, notes cut into reusable patterns (identical chunks become one pattern).
 import { LIMITS } from './rules.js';
 import { DEFAULT_MASTER, DRUM_KITS, findInstrument, findKit } from './presets.js';
+import { estimateKey } from './key-estimate.js';
 import { SCALES } from './theory.js';
+import { hasPitch } from './patch.js';
 import { PPQ, type MusicDocument, type Note, type Pattern, type SongKey, type Track } from './types.js';
 import { keySignature, type ParsedMidi } from './midi.js';
 
@@ -25,7 +27,6 @@ const GM_DRUM_LANES: Record<string, number[]> = {
 };
 const LANE_KEYS = new Map(DRUM_KITS[0].kit.lanes.map(lane => [lane.id, lane.midi]));
 const DRUM_KEYS = new Map(Object.entries(GM_DRUM_LANES).flatMap(([lane, keys]) => keys.map(key => [key, LANE_KEYS.get(lane)!] as const)));
-const NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const MAJOR_BY_FIFTHS = ['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#'];
 const MINOR_BY_FIFTHS = ['Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#', 'G#', 'D#', 'A#'];
 /** Sixteenths and eighth triplets in ticks, and how near one of them a played note must lie to be moved onto it. */
@@ -60,24 +61,24 @@ export interface MidiImportReport {
   adjustments: string[];
 }
 
-/** The key from the file's key signature, or the major or minor key whose scale covers most of the sounding notes. */
+/**
+ * The key from the file's key signature, or else estimated from the notes of the pitched tracks (estimateKey: drums
+ * and the noise programs left out), C major when there are none.
+ */
 function detectKey(midi: ParsedMidi): { key: SongKey; source: 'file' | 'detected' } {
   if (midi.key && midi.key.fifths >= -7 && midi.key.fifths <= 7) {
     // Minor keys are named from their own signature, so five sharps give G# minor, not Ab minor.
     if (midi.key.minor) return { key: { tonic: MINOR_BY_FIFTHS[midi.key.fifths + 7], scale: 'minor' }, source: 'file' };
     return { key: { tonic: MAJOR_BY_FIFTHS[midi.key.fifths + 7], scale: 'major' }, source: 'file' };
   }
-  const weights = new Float64Array(12);
-  for (const track of midi.tracks) if (track.channel !== 9) for (const note of track.notes) weights[note.pitch % 12] += note.length;
-  let best = { tonic: 0, scale: 'major', score: -1 };
-  for (const scale of ['major', 'minor']) {
-    for (let tonic = 0; tonic < 12; tonic++) {
-      let score = SCALES[scale].reduce((sum, step) => sum + weights[(tonic + step) % 12], 0);
-      score += weights[tonic] * 0.5; // the tonic itself tips the balance between relative keys
-      if (score > best.score + 1e-9) best = { tonic, scale, score };
-    }
-  }
-  return { key: { tonic: NAMES[best.tonic], scale: best.scale }, source: 'detected' };
+  const pitched = midi.tracks.filter(track => {
+    const program = track.program ?? 0;
+    const instrument = PROGRAMS.find(([low, high]) => program >= low && program <= high)?.[2] ?? 'soft-lead';
+    return track.channel !== 9 && hasPitch(findInstrument(instrument)!);
+  });
+  const [beats, unit] = midi.timeSignature;
+  const estimate = estimateKey(pitched.flatMap(track => track.notes), midi.ppq * 4 * Math.max(1, beats) / Math.max(1, unit));
+  return { key: estimate?.key ?? { tonic: 'C', scale: 'major' }, source: 'detected' };
 }
 
 /** The key Sonator wrote with its mode, unless the key signature no longer matches it (the file was edited elsewhere). */
