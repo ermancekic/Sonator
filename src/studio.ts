@@ -15,11 +15,11 @@ import { SFX_CATEGORIES } from './presets.js';
 import { readScore } from './score-text.js';
 import { analyzeSong, type StemLevel } from './song-analysis.js';
 import { AppError, type Store } from './store.js';
-import { noteName, scalePitchClasses, usesFlats } from './theory.js';
+import { noteName, scalePitchClasses, keySpelling } from './theory.js';
 import { trackRoles } from './critic.js';
 import { encodeWav } from './wav.js';
 import { encodeOgg } from './encode.js';
-import { godotScript, type AdaptiveEntry, type AdaptiveManifest } from './adaptive.js';
+import { beatTempo, godotScript, type AdaptiveEntry, type AdaptiveManifest } from './adaptive.js';
 import { listen as askListener, listenerConfig } from './listener.js';
 import type {
   AnalysisReport, Asset, AudioDocument, Feedback, Issue, MusicDocument, Operation, Project, Renderer, Revision, SampleData, SfxCategory, SfxDocument, TrackRole,
@@ -266,7 +266,7 @@ export class Studio {
   }
 
   private scoreImage(document: MusicDocument, report: AnalysisReport, title: string, bars: { from: number; to: number }, flagged: number[]) {
-    const flats = usesFlats(document.key.tonic, document.key.scale);
+    const spelling = keySpelling(document.key.tonic, document.key.scale);
     const audible = document.tracks.filter(track => !track.muted);
     return plotScore({
       title, from: bars.from, to: bars.to, ticksPerBar: ticksPerBar(document), beatsPerBar: document.timeSignature[0],
@@ -280,7 +280,7 @@ export class Studio {
       chords: report.music?.chords ?? [], energyDb: report.music?.energyDb ?? [],
       scale: scalePitchClasses(document.key.tonic, document.key.scale) ?? undefined, loop: document.loop,
       flagged: new Set(flagged),
-      noteLabel: pitch => noteName(pitch, flats),
+      noteLabel: pitch => noteName(pitch, spelling),
     });
   }
 
@@ -546,13 +546,14 @@ export class Studio {
    */
   private metadataFile(asset: Asset, revision: Revision, document: MusicDocument, stem: string, rate: number, audio: { left: Float32Array; loop?: { start: number; end: number } }, covered: { from: number; to: number }): ExportFile {
     const beatsPerBar = document.timeSignature[0];
+    const beatBpm = beatTempo(document);
     const barSeconds = songBarSeconds(document);
     const frames = audio.left.length;
     const beatCount = Math.round(frames / rate / (barSeconds / beatsPerBar));
     const loop = audio.loop ? { startSample: audio.loop.start, lengthSamples: audio.loop.end - audio.loop.start, startSeconds: round(audio.loop.start / rate, 6), endSeconds: round(audio.loop.end / rate, 6) } : null;
     const meta = {
       kind: 'sonator-audio-meta', version: 1, asset: { id: asset.id, name: asset.name, revisionId: revision.id },
-      sampleRate: rate, frames, seconds: round(frames / rate, 6), bpm: document.bpm, timeSignature: document.timeSignature, beatsPerBar,
+      sampleRate: rate, frames, seconds: round(frames / rate, 6), bpm: document.bpm, beatBpm, timeSignature: document.timeSignature, beatsPerBar,
       bars: covered.to - covered.from + 1, songBars: { from: covered.from, to: covered.to, total: document.bars }, beatCount,
       key: `${document.key.tonic} ${document.key.scale}`, loop,
       sections: (document.plan?.sections ?? []).filter(section => section.to >= covered.from && section.from <= covered.to).map(section => {
@@ -560,7 +561,7 @@ export class Studio {
         return { ...section, from, to, startSeconds: round((from - covered.from) * barSeconds, 6), endSeconds: round((to - covered.from + 1) * barSeconds, 6) };
       }),
       engines: {
-        godot: { loop: !!loop, loop_offset: loop ? loop.startSeconds : 0, bpm: document.bpm, beat_count: beatCount, bar_beats: beatsPerBar },
+        godot: { loop: !!loop, loop_offset: loop ? loop.startSeconds : 0, bpm: beatBpm, beat_count: beatCount, bar_beats: beatsPerBar },
         gamemaker: loop ? { audio_sound_loop_start: loop.startSeconds, audio_sound_loop_end: loop.endSeconds } : null,
         rpgmaker: loop ? { LOOPSTART: loop.startSample, LOOPLENGTH: loop.lengthSamples } : null,
       },
@@ -614,7 +615,7 @@ export class Studio {
       }
     }
     const manifest: AdaptiveManifest = {
-      kind: 'sonator-adaptive', version: 1, name: stem, sampleRate: rate, bpm: document.bpm, timeSignature: document.timeSignature, beatsPerBar,
+      kind: 'sonator-adaptive', version: 1, name: stem, sampleRate: rate, bpm: document.bpm, beatBpm: beatTempo(document), timeSignature: document.timeSignature, beatsPerBar,
       loop: { fromBar: region.from, toBar: region.to }, files: entries,
       notes: [
         'Sections and layers are seamless loops of whole bars; stingers and transitions are one-shots with their ring-out.',

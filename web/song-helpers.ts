@@ -61,8 +61,8 @@ export const FOLLOW_OPTIONS: { value: FollowMode | 'off'; label: string; descrip
   { value: 'root', label: msg('Grundton'), description: msg('Verschiebt das Pattern parallel um den Abstand der Grundtöne.') },
 ];
 
-/** The tonic chord of a key as a symbol, what a following pattern is written against without chordRef: C, Am. */
-export const tonicSymbol = (key: MusicDocument['key']) => `${key.tonic}${/minor|dorian|phrygian|locrian|blues/.test(key.scale) ? 'm' : ''}`;
+/** The tonic chord of a key as a symbol, what a following pattern is written against without chordRef: C, Am, Bdim. */
+export const tonicSymbol = (key: MusicDocument['key']) => `${key.tonic}${key.scale === 'locrian' ? 'dim' : /minor|dorian|phrygian|blues/.test(key.scale) ? 'm' : ''}`;
 
 // --- automation --------------------------------------------------------------------------------------------------------
 

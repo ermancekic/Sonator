@@ -2,7 +2,7 @@
 // each finding as the change that would fix it. Findings are hints, not verdicts: a deliberate exception is fine.
 import { PPQ, type CriticFinding, type MusicDocument, type Track, type TrackRole } from './types.js';
 import { chordAt, ticksPerBar, type ChordSpan, type TimelineNote } from './timeline.js';
-import { nameChord, noteName, parseChord, romanNumeral, usesFlats, type ParsedChord } from './theory.js';
+import { nameChord, noteName, parseChord, romanNumeral, keySpelling, type ParsedChord } from './theory.js';
 
 export interface CriticStem { id: string; rmsDb: number; bandsDb: number[] }
 export interface CriticInput {
@@ -53,7 +53,9 @@ export function trackRoles(doc: MusicDocument, timelines: Map<string, TimelineNo
   if (!hasBass && lowest && lowest.median < 55 && lowest.poly <= 2) roles.set(lowest.track.id, 'bass');
   const hasMelody = [...roles.values()].includes('melody');
   const lines = pitched.filter(entry => !roles.has(entry.track.id) && entry.poly <= 2 && entry.bars >= Math.max(2, doc.bars / 4));
-  const top = [...lines].sort((a, b) => b.median - a.median)[0];
+  // A line of 8+ notes per bar is an arpeggio or ostinato; the melody is the highest of the other lines.
+  const melodic = lines.filter(entry => entry.count / Math.max(1, entry.bars) < 8);
+  const top = [...(melodic.length ? melodic : lines)].sort((a, b) => b.median - a.median)[0];
   if (!hasMelody && top) roles.set(top.track.id, 'melody');
   for (const entry of pitched) if (!roles.has(entry.track.id)) roles.set(entry.track.id, entry.poly >= 3 ? 'harmony' : entry.count / Math.max(1, entry.bars) >= 8 ? 'arp' : 'counter');
   return roles;
@@ -71,8 +73,8 @@ function strongTicks(doc: MusicDocument): number[] {
 export function critique(input: CriticInput): Critique {
   const { doc, timelines, spans } = input;
   const barTicks = ticksPerBar(doc), beat = PPQ * 4 / doc.timeSignature[1];
-  const flats = usesFlats(doc.key.tonic, doc.key.scale);
-  const name = (pitch: number) => noteName(pitch, flats);
+  const spelling = keySpelling(doc.key.tonic, doc.key.scale);
+  const name = (pitch: number) => noteName(pitch, spelling);
   const roles = trackRoles(doc, timelines, input.tonal);
   const findings: CriticFinding[] = [];
   const metrics: Critique['metrics'] = { roles: [...roles].map(([id, role]) => `${id}=${role}`).join(', ') };
@@ -102,7 +104,7 @@ export function critique(input: CriticInput): Critique {
     for (const weight of weights) total += weight;
     for (const weight of weights) if (total > 0 && weight / total >= 0.1) present++;
     // A single pitch class names no chord; the part is then not judged here.
-    const chord = present >= 2 ? parseChord(nameChord(weights, bass, flats)) : null;
+    const chord = present >= 2 ? parseChord(nameChord(weights, bass, spelling)) : null;
     heardCache.set(key, chord);
     return chord;
   };
@@ -138,11 +140,16 @@ export function critique(input: CriticInput): Critique {
     let checked = 0, fitting = 0;
     const misses: { bar: number; text: string }[] = [];
     for (const note of line) {
-      if (!strong.includes(note.start % barTicks)) continue;
+      // Played timing (humanize) moves notes a few ticks off the grid; they still fall on the beat.
+      const tolerance = beat / 8, position = note.start % barTicks;
+      if (!strong.some(tick => Math.abs(position - tick) <= tolerance || Math.abs(position - tick - barTicks) <= tolerance)) continue;
       const chord = chordAtTick(note.start, melodyId);
       if (!chord) continue;
       checked++;
-      if (pitchClasses(chord).has(note.pitch % 12)) fitting++;
+      // A power chord leaves the third open: either third over it is a chord tone.
+      const tones = pitchClasses(chord);
+      if (chord.third === null && chord.suffix === '5') { tones.add((chord.root + 3) % 12); tones.add((chord.root + 4) % 12); }
+      if (tones.has(note.pitch % 12)) fitting++;
       else misses.push({ bar: note.bar, text: `${name(note.pitch)} over ${chord.name}` });
     }
     metrics.strongBeatChordTonePct = checked ? percent(fitting, checked) : null;
@@ -156,9 +163,10 @@ export function critique(input: CriticInput): Critique {
     for (const note of notes) for (let t = Math.floor(note.start / cell); t < Math.min(sounding.length, Math.ceil((note.start + note.length) / cell)); t++) sounding[t] = 1;
     const active = new Set(notes.map(note => note.bar));
     let run = 0, longest = 0, runStart = 0, longestStart = 0;
+    let gap = 0;  // A rest that straddles the bar line counts too
     for (let bar = 1; bar <= doc.bars; bar++) {
-      let gap = 0, rested = !active.has(bar);
-      for (let t = (bar - 1) * barTicks / cell; t < bar * barTicks / cell && !rested; t++) { gap = sounding[t] ? 0 : gap + 1; if (gap >= 4) rested = true; }
+      let rested = !active.has(bar);
+      for (let t = (bar - 1) * barTicks / cell; t < bar * barTicks / cell; t++) { gap = sounding[t] ? 0 : gap + 1; if (gap >= 4) rested = true; }
       if (rested) run = 0; else { if (run === 0) runStart = bar; run++; if (run > longest) { longest = run; longestStart = runStart; } }
     }
     metrics.longestPhraseBars = longest;
@@ -194,7 +202,9 @@ export function critique(input: CriticInput): Critique {
       if (!chord || !under.length) continue;
       const lowest = under.reduce((low, note) => note.pitch < low.pitch ? note : low, under[0]);
       checked++;
-      if (lowest.pitch % 12 === chord.bass || lowest.pitch % 12 === chord.root) rooted++;
+      // Without a chord track, the bass may itself be the root of what sounds (F under Am is Fmaj7).
+      const full = spans.length ? null : chordAtTick(downbeat);
+      if (lowest.pitch % 12 === chord.bass || lowest.pitch % 12 === chord.root || (full !== null && lowest.pitch % 12 === full.root)) rooted++;
       else misses.push({ bar, text: `${name(lowest.pitch)} under ${chord.name}` });
     }
     metrics.bassTrack = bassId;

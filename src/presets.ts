@@ -140,7 +140,7 @@ export const INSTRUMENTS: InstrumentPreset[] = [
     osc1: { wave: 'sine', level: 1 }, osc2: { wave: 'sine', level: 0, semi: 24 }, fm: 0.9,
     amp: { attack: 0.002, decay: 0.9, sustain: 0.25, release: 0.3 }, fx: { chorus: 0.2 }, gain: -8,
   }),
-  instrument('bell', 'keys', 'Inharmonic FM bell with a long ring; for sparkles, pickups and melodies on top. Its FM brightness follows the note: above C6 it gets sharp, so lower fm or the filter cutoff there.', {
+  instrument('bell', 'keys', 'Inharmonic FM bell with a long ring; for sparkles, pickups and melodies on top. Its FM brightness follows the note: above C6 it gets harsh, so lower fm or the filter cutoff there.', {
     osc1: { wave: 'sine', level: 1 }, osc2: { wave: 'sine', level: 0, semi: 19, detune: 14 }, fm: 2.4,
     filter: { type: 'lp', cutoff: 7000, resonance: 0.05, keyTrack: 0.3 },
     amp: { attack: 0.001, decay: 1.4, sustain: 0, release: 1.0 }, gain: -10,

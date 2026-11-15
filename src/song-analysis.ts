@@ -6,7 +6,7 @@ import { critique } from './critic.js';
 import { barRanges } from './music.js';
 import { hasPitch } from './patch.js';
 import { chordTimeline, flattenTrack, ticksPerBar, type ChordSpan, type TimelineNote } from './timeline.js';
-import { CHORD_TONE_SHARE, nameChord, noteName, parseNote, romanNumeral, scalePitchClasses, usesFlats, type ParsedChord } from './theory.js';
+import { CHORD_TONE_SHARE, keySpelling, nameChord, noteName, parseNote, pitchClass, romanNumeral, scalePitchClasses, type ParsedChord } from './theory.js';
 import { PPQ, type AnalysisReport, type Issue, type MusicDocument, type PlanReport, type SynthTrack, type Track, type TrackStats } from './types.js';
 
 export interface StemLevel { id: string; peakDb: number; rmsDb: number; centroidHz: number; bandsDb: number[]; activeRmsDb?: number; sharpness?: number | null }
@@ -34,15 +34,22 @@ function soundWindow(notes: TimelineNote[], from: number, to: number) {
     const entry = byPitch.get(note.pitch);
     if (entry) entry.ticks += overlap; else byPitch.set(note.pitch, { ticks: overlap, first: Math.max(note.start, from) });
   }
-  // The bass is what sounds longest in the lowest octave (the earlier note on a tie), so a passing low note does
-  // not rename the chord.
-  let bass: number | null = null, longest = 0, first = Infinity;
-  if (byPitch.size) {
-    const floor = Math.min(...byPitch.keys());
-    for (const [pitch, entry] of byPitch) {
-      if (pitch >= floor + 12) continue;
-      if (entry.ticks > longest || (entry.ticks === longest && entry.first < first)) { longest = entry.ticks; first = entry.first; bass = pitch; }
-    }
+  // The bass is the lowest note sounding at each onset, counted until the next onset; ties go to the earlier
+  // onset, then the lower pitch. A staccato bass under a held pad stays the bass; a passing low note does not rename it.
+  let bass: number | null = null;
+  const inside = notes.filter(note => note.start < to && note.start + note.length > from);
+  const onsets = [...new Set(inside.map(note => Math.max(note.start, from)))].sort((a, b) => a - b);
+  const bassTime = new Map<number, { ticks: number; first: number }>();
+  onsets.forEach((at, index) => {
+    let low: number | null = null;
+    for (const note of inside) if (note.start <= at && note.start + note.length > at && (low === null || note.pitch < low)) low = note.pitch;
+    if (low === null) return;
+    const ticks = (onsets[index + 1] ?? to) - at, entry = bassTime.get(low);
+    if (entry) entry.ticks += ticks; else bassTime.set(low, { ticks, first: at });
+  });
+  let longest = 0, first = Infinity;
+  for (const [pitch, entry] of bassTime) {
+    if (entry.ticks > longest || (entry.ticks === longest && (entry.first < first || (entry.first === first && pitch < bass!)))) { longest = entry.ticks; first = entry.first; bass = pitch; }
   }
   let total = 0, classes = 0;
   for (const weight of weights) total += weight;
@@ -56,17 +63,25 @@ const harmonyNotes = (doc: MusicDocument, spans: ChordSpan[]) => doc.tracks.filt
 /** The chord of every bar, from the notes of all audible pitched tracks weighted by how long they sound in the bar. */
 export function chordsPerBar(doc: MusicDocument): string[] {
   const barTicks = ticksPerBar(doc);
-  const flats = usesFlats(doc.key.tonic, doc.key.scale);
-  const notes = harmonyNotes(doc, chordTimeline(doc));
+  const spelling = keySpelling(doc.key.tonic, doc.key.scale);
+  const spans = chordTimeline(doc);
+  const notes = harmonyNotes(doc, spans);
   const window = (from: number, to: number) => {
     const sound = soundWindow(notes, from, to);
     let mask = 0;
     for (let pc = 0; pc < 12; pc++) if (sound.total > 0 && sound.weights[pc] / sound.total >= CHORD_TONE_SHARE) mask |= 1 << pc;
-    return { name: nameChord(sound.weights, sound.bass, flats), classes: sound.classes, mask };
+    return { name: nameChord(sound.weights, sound.bass, spelling), classes: sound.classes, mask };
   };
   const halves = doc.timeSignature[0] % 2 === 0;
   return Array.from({ length: doc.bars }, (_, bar) => {
     const from = bar * barTicks, to = from + barTicks;
+    // With a chord track, read the harmony between the planned changes inside the bar.
+    const cuts = spans.map(span => span.start).filter(start => start > from && start < to);
+    if (cuts.length) {
+      const edges = [from, ...cuts, to];
+      const names = edges.slice(1).map((end, index) => window(edges[index], end).name).filter((name, index, all) => index === 0 || name !== all[index - 1]);
+      return names.join(' ');
+    }
     const whole = window(from, to);
     if (!halves) return whole.name;
     // Harmony often moves twice a bar. Show both halves when each is a full chord of its own; a thin half (a bass
@@ -98,14 +113,14 @@ function playsChord(sound: ReturnType<typeof soundWindow>, chord: ParsedChord): 
 /** Where the song departs from its plan: chords that are not played, the level of every section, registers left. */
 function planReport(doc: MusicDocument, spans: ChordSpan[], timelines: Map<string, TimelineNote[]>, energyDb: number[]): { plan: PlanReport; issues: Issue[]; flagged: number[] } {
   const issues: Issue[] = [];
-  const flats = usesFlats(doc.key.tonic, doc.key.scale);
+  const spelling = keySpelling(doc.key.tonic, doc.key.scale);
   const notes = harmonyNotes(doc, spans);
   const chords: PlanReport['chords'] = [];
   for (const span of spans) {
     if (!span.chord) continue;
     const sound = soundWindow(notes, span.start, span.end);
     if (sound.total <= 0 || playsChord(sound, span.chord)) continue;
-    chords.push({ bar: span.bar, beat: span.beat, planned: span.symbol === span.chord.name ? span.symbol : `${span.symbol} (${span.chord.name})`, heard: nameChord(sound.weights, sound.bass, flats) });
+    chords.push({ bar: span.bar, beat: span.beat, planned: span.symbol === span.chord.name ? span.symbol : `${span.symbol} (${span.chord.name})`, heard: nameChord(sound.weights, sound.bass, spelling) });
   }
   const sections = (doc.plan?.sections ?? []).map(section => {
     const values = energyDb.slice(section.from - 1, section.to).filter(db => db > -150);
@@ -129,7 +144,7 @@ function planReport(doc: MusicDocument, spans: ChordSpan[], timelines: Map<strin
     const pitches = track.map(note => note.pitch);
     registers.push({
       trackId: role.trackId, role: role.role, planned: [role.low ?? '', role.high ?? ''],
-      actual: [noteName(Math.min(...pitches), flats), noteName(Math.max(...pitches), flats)], outside: outside.length,
+      actual: [noteName(Math.min(...pitches), spelling), noteName(Math.max(...pitches), spelling)], outside: outside.length,
     });
   }
   const plannedText = ([low, high]: [string, string]) => low && high ? `${low}-${high}` : low ? `from ${low}` : `up to ${high}`;
@@ -193,7 +208,7 @@ function measureSeam(doc: MusicDocument, mix: { left: Float32Array; right: Float
 /** The music part of an analysis report, plus the issues it implies. Energy and levels are measured on the render. */
 export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right: Float32Array; sampleRate: number }, stems: StemLevel[], extras: SongExtras = {}): { music: MusicReport; issues: Issue[]; flagged: number[] } {
   const barTicks = ticksPerBar(doc);
-  const flats = usesFlats(doc.key.tonic, doc.key.scale);
+  const spelling = keySpelling(doc.key.tonic, doc.key.scale);
   const framesPerBar = 60 / doc.bpm * 4 * doc.timeSignature[0] / doc.timeSignature[1] * mix.sampleRate;
   const issues: Issue[] = [];
   const spans = chordTimeline(doc);
@@ -207,6 +222,9 @@ export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right
   }
 
   const scale = scalePitchClasses(doc.key.tonic, doc.key.scale);
+  // A minor key also uses the raised sixth and the leading tone of melodic and harmonic minor (F# and G# in A minor).
+  const tonicClass = pitchClass(doc.key.tonic);
+  if (scale && tonicClass !== null && doc.key.scale === 'minor') { scale.add((tonicClass + 9) % 12); scale.add((tonicClass + 11) % 12); }
   const audible = doc.tracks.filter(track => !track.muted);
   const timelines = new Map(audible.map(track => [track.id, flattenTrack(doc, track, spans)]));
   let inKey = 0, pitched = 0;
@@ -216,7 +234,7 @@ export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right
     for (const note of timelines.get(track.id)!) {
       pitched++;
       if (!scale || scale.has(note.pitch % 12)) inKey++;
-      else if (outOfKey.length < MAX_LISTED) outOfKey.push({ trackId: track.id, bar: note.bar, note: noteName(note.pitch, flats) });
+      else if (outOfKey.length < MAX_LISTED) outOfKey.push({ trackId: track.id, bar: note.bar, note: noteName(note.pitch, spelling) });
     }
   }
   const inKeyPct = pitched ? Math.round(inKey / pitched * 100) : 100;
@@ -233,13 +251,15 @@ export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right
         for (let i = from; i < second.length && second[i].start < note.start + note.length; i++) {
           const other = second[i];
           const distance = Math.abs(note.pitch - other.pitch);
-          if (distance !== 1 && distance !== 13) continue;
+          if (distance % 12 !== 1) continue;  // A minor second or minor ninth at any octave
           const overlap = Math.min(note.start + note.length, other.start + other.length) - Math.max(note.start, other.start);
-          if (overlap < PPQ / 2) continue;
           const at = Math.max(note.start, other.start);
+          // Sustained (a beat or more), or accented (begins on a beat and lasts an eighth); unaccented short passing tones pass.
+          const beatLength = PPQ * 4 / doc.timeSignature[1];
+          if (overlap < PPQ && !(overlap >= PPQ / 2 && (at % barTicks) % Math.max(beatLength, PPQ) === 0)) continue;
           if (clashes.length < MAX_LISTED) clashes.push({
             bar: Math.floor(at / barTicks) + 1, beat: round((at % barTicks) / (PPQ * 4 / doc.timeSignature[1]) + 1, 2),
-            a: `${synths[a].id} ${noteName(note.pitch, flats)}`, b: `${synths[b].id} ${noteName(other.pitch, flats)}`, beats: round(overlap / PPQ, 2),
+            a: `${synths[a].id} ${noteName(note.pitch, spelling)}`, b: `${synths[b].id} ${noteName(other.pitch, spelling)}`, beats: round(overlap / PPQ, 2),
           });
         }
       }
@@ -260,7 +280,7 @@ export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right
     const level = levels.get(track.id);
     return {
       id: track.id, notes: notes.length,
-      range: track.kind === 'synth' && notes.length ? [noteName(Math.min(...pitches), flats), noteName(Math.max(...pitches), flats)] : null,
+      range: track.kind === 'synth' && notes.length ? [noteName(Math.min(...pitches), spelling), noteName(Math.max(...pitches), spelling)] : null,
       ...(track.kind === 'synth' && !tonal(track) ? { unpitched: true } : {}),
       density: bars.length ? round(notes.length / bars.length, 1) : 0,
       maxPolyphony: track.kind === 'synth' ? polyphony(notes) : 0,

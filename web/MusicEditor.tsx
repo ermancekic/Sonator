@@ -423,7 +423,7 @@ export function MusicEditor(props: EditorProps<MusicDocument>) {
               {FOLLOW_OPTIONS.map(option => <option key={option.value} value={option.value} title={t(option.description)}>{t(option.label)}</option>)}
             </select>
           </label>}
-          {pattern?.follow && track?.kind === 'synth' && <label className="panel-field" title={t('Der Akkord, gegen den das Pattern geschrieben ist; leer heißt der Grundakkord der Tonart.')}>{t('Bezug')}
+          {pattern?.follow && track?.kind === 'synth' && <label className="panel-field" title={t('Der Akkord, gegen den das Pattern geschrieben ist; leer heißt der Tonika-Dreiklang.')}>{t('Bezug')}
             <input
               type="text" className="chord-ref" spellCheck={false} disabled={!canEditTrack} maxLength={24}
               value={chordRefDraft ?? pattern.chordRef ?? ''} placeholder={tonicSymbol(shown.key)}

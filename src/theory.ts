@@ -37,11 +37,57 @@ export function parseNote(text: string): number | null {
   return midi >= 0 && midi <= 127 ? midi : null;
 }
 
-/** Name of a MIDI note. Keys with flats in their name spell black keys as flats, so a tune reads in its key. */
-export function noteName(midi: number, flats = false): string {
-  const rounded = Math.round(midi);
-  return `${(flats ? FLAT_NAMES : SHARP_NAMES)[((rounded % 12) + 12) % 12]}${Math.floor(rounded / 12) - 1}`;
+/** How notes are spelt: true for flats, false for sharps, or the names of a key (keySpelling). */
+export type Spelling = boolean | KeySpelling;
+export interface KeySpelling {
+  /** Note name of each pitch class 0-11. */
+  names: readonly string[];
+  /** Pitch classes of the key's seven scale steps. */
+  scale: ReadonlySet<number>;
 }
+const namesOf = (spelling: Spelling = false): readonly string[] => typeof spelling === 'boolean' ? (spelling ? FLAT_NAMES : SHARP_NAMES) : spelling.names;
+
+/** Name of a MIDI note in a spelling. The octave number follows the letter: B#3 sounds as C4, Cb4 as B3. */
+export function noteName(midi: number, spelling: Spelling = false): string {
+  const rounded = Math.round(midi);
+  const name = namesOf(spelling)[((rounded % 12) + 12) % 12];
+  const shift = name === 'B#' ? -1 : name === 'Cb' ? 1 : 0;
+  return `${name}${Math.floor(rounded / 12) - 1 + shift}`;
+}
+
+const LETTER_NAMES = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
+/** Pitch class pc written on a letter (0 = C ... 6 = B) with at most one accidental; null when that takes two. */
+function spellOn(pc: number, letter: number): string | null {
+  const name = LETTER_NAMES[((letter % 7) + 7) % 7];
+  const offset = ((pc - LETTERS[name] + 18) % 12) - 6;
+  return offset === 0 ? name : offset === 1 ? `${name}#` : offset === -1 ? `${name}b` : null;
+}
+const letterOf = (name: string) => LETTER_NAMES.indexOf(name[0].toUpperCase());
+// Letter steps above the tonic for the tones outside a key's scale: the harmonic chromatic scale, with the flat second,
+// third, sixth and seventh, the sharp fourth, and the major third, sixth and seventh of minor keys.
+const CHROMATIC_STEPS = [0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6];
+
+/**
+ * How a key spells the twelve pitch classes: its scale tones on consecutive letters (Bb in C mixolydian, C# in D
+ * harmonic minor, Cb in Gb major, E# in F# major), the others as the harmonic chromatic scale writes them (Bb, Ab and Eb
+ * in C major, the leading tone C# in D minor, F# as the sharp fourth). The blue note of the blues scale is its flat fifth.
+ */
+export function keySpelling(tonic: string, scale: string): KeySpelling {
+  const root = pitchClass(tonic);
+  const fallback = usesFlats(tonic, scale) ? FLAT_NAMES : SHARP_NAMES;
+  const steps = heptatonic(scale);
+  if (root === null) return { names: fallback, scale: new Set(steps) };
+  const letter = letterOf(tonic);
+  const names = [...fallback];
+  for (let semitone = 0; semitone < 12; semitone++) {
+    const degree = steps.indexOf(semitone);
+    const step = degree >= 0 ? degree : scale === 'blues' && semitone === 6 ? 4 : CHROMATIC_STEPS[semitone];
+    const pc = (root + semitone) % 12;
+    names[pc] = spellOn(pc, letter + step) ?? fallback[pc];
+  }
+  return { names, scale: new Set(steps.map(step => (root + step) % 12)) };
+}
+
 /** True for keys that are conventionally written with flats. */
 export function usesFlats(tonic: string, scale: string): boolean {
   if (tonic.endsWith('b')) return true;
@@ -75,22 +121,48 @@ const CHORDS: [string, number[], number[]][] = [
   ['m', [0, 3], []], ['', [0, 4], []],
 ];
 
+const DIMINISHED = new Set(['dim', 'dim7', 'm7b5']);
+const SIXTHS = new Set(['6', 'm6']);
+// Letter steps above a chord root for each interval: b9 and 9 on the next letter, b3 and 3 two up, b5 and 5 four up.
+const INTERVAL_STEPS = [0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6];
+
+/**
+ * A chord symbol spelt in a key: the root as the key names it, a diminished chord on a tone outside the key as the
+ * raised tone that leads up to the next step (C#dim7 in C major, not Dbdim7), and a slash bass by its interval above
+ * the root (E/G#, not E/Ab).
+ */
+function chordSymbol(root: number, suffix: string, bass: number | null, spelling: Spelling): string {
+  const names = namesOf(spelling);
+  let rootName = names[root];
+  if (typeof spelling !== 'boolean' && DIMINISHED.has(suffix) && rootName.endsWith('b') && !spelling.scale.has(root) && spelling.scale.has((root + 1) % 12)) {
+    rootName = spellOn(root, letterOf(rootName) - 1) ?? rootName;
+  }
+  if (bass === null || bass === root) return `${rootName}${suffix}`;
+  const interval = (bass - root + 12) % 12;
+  // A bass outside the chord (C/F#) is a note of the key, spelt as the key spells it.
+  if (!CHORD_INTERVALS[suffix]?.some(tone => tone % 12 === interval)) return `${rootName}${suffix}/${names[bass]}`;
+  const steps = interval === 8 && (suffix === 'aug' || suffix === '7#5') ? 4 : interval === 9 && suffix === 'dim7' ? 6 : INTERVAL_STEPS[interval];
+  return `${rootName}${suffix}/${spellOn(bass, letterOf(rootName) + steps) ?? names[bass]}`;
+}
+
 /**
  * Names the chord a set of sounding pitches forms, weighting each pitch class by how long it sounds.
- * Returns e.g. "Am", "G7", "C5", a single note name for one pitch class, "-" for silence and "?" when nothing fits.
- * bass is the lowest sounding MIDI note; it breaks ties between roots and is shown as a slash chord when it differs.
+ * Returns e.g. "Am", "G7", "C5", a lone note in parentheses ("(A)") for one pitch class, "-" for silence and "?" when
+ * nothing fits. bass is the lowest sounding MIDI note; it breaks ties between roots and is shown as a slash chord when it
+ * differs. spelling names the notes, best the key's (keySpelling).
  */
-export function nameChord(weights: ArrayLike<number>, bass: number | null, flats = false): string {
-  const names = flats ? FLAT_NAMES : SHARP_NAMES;
+export function nameChord(weights: ArrayLike<number>, bass: number | null, spelling: Spelling = false): string {
+  const names = namesOf(spelling);
   let total = 0;
   for (let pc = 0; pc < 12; pc++) total += weights[pc];
   if (total <= 0) return '-';
   // Passing tones should not rename the harmony: keep what sounds for a meaningful share of the bar.
   const present: number[] = [];
   for (let pc = 0; pc < 12; pc++) if (weights[pc] / total >= CHORD_TONE_SHARE) present.push(pc);
-  if (present.length === 1) return names[present[0]];
+  // One pitch class is a note, not a chord: a lone A says nothing about major or minor.
+  if (present.length === 1) return `(${names[present[0]]})`;
   const bassClass = bass === null ? null : ((Math.round(bass) % 12) + 12) % 12;
-  let best: { score: number; name: string } | null = null;
+  let best: { score: number; root: number; suffix: string } | null = null;
   for (const root of present) {
     const intervals = new Set(present.map(pc => (pc - root + 12) % 12));
     for (const [suffix, required, optional] of CHORDS) {
@@ -100,12 +172,15 @@ export function nameChord(weights: ArrayLike<number>, bass: number | null, flats
       const shape = [...required, ...optional.filter(interval => intervals.has(interval))].sort((a, b) => a - b);
       const covered = shape.reduce((sum, interval) => sum + weights[(root + interval) % 12], 0) / total;
       const extra = intervals.size - shape.length;
-      // Prefer chords that explain most of what sounds, with few leftover notes, rooted on the bass.
-      const score = covered * 10 + shape.length - extra * 1.5 + (root === bassClass ? 2 : 0);
-      if (!best || score > best.score) best = { score, name: `${names[root]}${suffix}${bassClass !== null && bassClass !== root && shape.includes((bassClass - root + 12) % 12) ? `/${names[bassClass]}` : ''}` };
+      // Prefer chords that explain most of what sounds, with few leftover notes, rooted on the bass. A sixth chord is
+      // named so on its root; over another bass the same notes read as a seventh chord (Am7/G, not C6/G).
+      const score = covered * 10 + shape.length - extra * 1.5 + (root === bassClass ? 2 : 0) - (SIXTHS.has(suffix) && root !== bassClass ? 0.5 : 0);
+      if (!best || score > best.score) best = { score, root, suffix };
     }
   }
-  return best?.name ?? '?';
+  if (!best) return '?';
+  // A sounding bass outside the chord still names it: C over F# is C/F#.
+  return chordSymbol(best.root, best.suffix, bassClass !== null && present.includes(bassClass) ? bassClass : null, spelling);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -165,7 +240,11 @@ export function heptatonic(scale: string): number[] {
  * alters that step: so bVII is C in D major and in D mixolydian alike, #vii is G# in A minor, #IV is the lydian fourth.
  */
 export function romanStep(degree: number, accidental: number, scale: string): number {
-  const own = heptatonic(scale)[degree], major = SCALES.major[degree];
+  return alterStep(heptatonic(scale)[degree], SCALES.major[degree], accidental);
+}
+
+/** A step (own) altered by an accidental, read against the major scale's step (major) unless own already differs from it. */
+function alterStep(own: number, major: number, accidental: number): number {
   if (accidental < 0) return own < major ? own : own > major ? major : own - 1;
   if (accidental > 0) return own > major ? own : own < major ? major : own + 1;
   return own;
@@ -181,33 +260,42 @@ function functionsOf(intervals: number[]) {
   return { third, fifth, sixth, seventh, extensions: intervals.filter(interval => interval > 12) };
 }
 
-function buildChord(root: number, suffix: string, bass: number | null, flats: boolean): ParsedChord {
+function buildChord(root: number, suffix: string, rootName: string, bass: number | null = null, bassName = ''): ParsedChord {
   const intervals = CHORD_INTERVALS[suffix];
-  const names = flats ? FLAT_NAMES : SHARP_NAMES;
   const bassClass = bass ?? root;
   return {
     root, intervals: [...intervals], ...functionsOf(intervals), bass: bassClass, suffix,
-    name: `${names[root]}${suffix}${bassClass !== root ? `/${names[bassClass]}` : ''}`,
+    name: `${rootName}${suffix}${bassClass !== root ? `/${bassName}` : ''}`,
   };
 }
 
+/** Pitch class pc spelt on a letter, or as the key spells it when that letter would need two accidentals. */
+const spellIn = (pc: number, letter: number, key: SongKey) => spellOn(pc, letter) ?? keySpelling(key.tonic, key.scale).names[pc];
+
 function parseRoman(symbol: string, key: SongKey): ParsedChord | null {
-  const match = /^([b#]?)(VII|VI|IV|V|III|II|I|vii|vi|iv|v|iii|ii|i)([^/]*)(?:\/(.+))?$/.exec(symbol);
+  const match = /^([b#]?)(VII|VI|IV|V|III|II|I|vii|vi|iv|v|iii|ii|i)(6\/9|[^/]*)(?:\/(.+))?$/.exec(symbol);
   if (!match) return null;
   const tonic = pitchClass(key.tonic);
   if (tonic === null || !SCALES[key.scale]) return null;
   const [, accidentalText, numeral, rawSuffix, of] = match;
-  const accidental = accidentalText === 'b' ? -1 : accidentalText === '#' ? 1 : 0;
+  let accidental = accidentalText === 'b' ? -1 : accidentalText === '#' ? 1 : 0;
   const degree = ROMANS.indexOf(numeral.toUpperCase()) + 1;
   const upper = numeral === numeral.toUpperCase();
-  let root: number;
+  const text = rawSuffix.replace(/\s+/g, '');
+  // In a minor key a diminished vi or vii is the raised sixth or leading tone, as harmony textbooks write it: vii° is
+  // G#dim in A minor, viiø7 G#m7b5, vi° F#dim. (The key's own G and F carry the major VII and VI.)
+  if (!of && !accidental && !upper && (degree === 6 || degree === 7) && heptatonic(key.scale) === SCALES.minor && /^(°|o|dim|°7|o7|dim7|ø|ø7|m7b5|7b5)$/.test(text)) accidental = 1;
+  let root: number, rootName: string;
   if (of !== undefined) {
     // Secondary chords (V/V, vii°7/ii) count from the root of the chord after the slash, in a major frame.
     const target = parseRoman(of, key);
     if (!target) return null;
     root = ((target.root + SCALES.major[degree - 1] + accidental) % 12 + 12) % 12;
-  } else root = ((tonic + romanStep(degree - 1, accidental, key.scale)) % 12 + 12) % 12;
-  const text = rawSuffix.replace(/\s+/g, '');
+    rootName = spellIn(root, letterOf(target.name) + degree - 1, key);
+  } else {
+    root = ((tonic + romanStep(degree - 1, accidental, key.scale)) % 12 + 12) % 12;
+    rootName = spellIn(root, letterOf(key.tonic) + degree - 1, key);
+  }
   let suffix: string | null;
   if (text === '°' || text === 'o' || text === 'dim') suffix = 'dim';
   else if (text === '°7' || text === 'o7' || text === 'dim7') suffix = 'dim7';
@@ -218,11 +306,11 @@ function parseRoman(symbol: string, key: SongKey): ParsedChord | null {
   else if (upper) suffix = canonicalSuffix(text);
   else {
     // Lower case means minor: a 7 is a minor seventh chord, maj7 a minor-major seventh.
-    const minor: Record<string, string> = { '': 'm', '7': 'm7', maj7: 'mMaj7', M7: 'mMaj7', '6': 'm6', '9': 'm9', '11': 'm11', add9: 'madd9' };
+    const minor: Record<string, string> = { '': 'm', '7': 'm7', maj7: 'mMaj7', M7: 'mMaj7', '6': 'm6', '9': 'm9', '11': 'm11', add9: 'madd9', '7b5': 'm7b5' };
     suffix = minor[text] ?? null;
   }
   if (suffix === null) return null;
-  return buildChord(root, suffix, null, usesFlats(key.tonic, key.scale) || accidental < 0);
+  return buildChord(root, suffix, rootName);
 }
 
 /**
@@ -234,14 +322,14 @@ function parseRoman(symbol: string, key: SongKey): ParsedChord | null {
 export function parseChord(symbol: string, key?: SongKey): ParsedChord | null {
   const text = symbol.trim();
   if (!text || text === '.' || /^n\.?c\.?$/i.test(text)) return null;
-  const match = /^([A-G])([#b]?)([^/]*)(?:\/([A-G][#b]?))?$/.exec(text);
+  const match = /^([A-G])([#b]?)(6\/9|[^/]*)(?:\/([A-G][#b]?))?$/.exec(text);
   if (match) {
     const root = pitchClass(`${match[1]}${match[2]}`);
     const suffix = canonicalSuffix(match[3].replace(/\s+/g, ''));
     const bass = match[4] === undefined ? null : pitchClass(match[4]);
     if (root === null || suffix === null) return null;
-    const flats = match[2] === 'b' || (match[4]?.endsWith('b') ?? false) || (key ? usesFlats(key.tonic, key.scale) && match[2] !== '#' : false);
-    return buildChord(root, suffix, bass, flats);
+    // The symbol keeps the spelling it was written in (E/G# stays E/G# in a flat key).
+    return buildChord(root, suffix, `${match[1]}${match[2]}`, bass, match[4]);
   }
   return key ? parseRoman(text, key) : null;
 }
@@ -251,23 +339,38 @@ export function tonicChord(key: SongKey): ParsedChord {
   const tonic = pitchClass(key.tonic) ?? 0;
   const steps = SCALES[key.scale] ?? SCALES.major;
   const minor = steps.includes(3) && !steps.includes(4);
-  return buildChord(tonic, minor ? 'm' : '', null, usesFlats(key.tonic, key.scale));
+  // Locrian has a diminished fifth, so its tonic triad is diminished (B D F in B locrian).
+  const suffix = minor ? (steps.includes(6) && !steps.includes(7) ? 'dim' : 'm') : '';
+  return buildChord(tonic, suffix, pitchClass(key.tonic) === null ? 'C' : `${key.tonic[0].toUpperCase()}${key.tonic.slice(1)}`);
 }
 
-/** A chord name as a Roman numeral of the key, counted on the key's own scale (in A minor C is III, E7 is V7); "?" when unreadable. */
+/**
+ * A chord name as a Roman numeral of the key, counted on the key's own scale (in A minor C is III, E7 is V7); "?" when
+ * unreadable. The step follows the letter the chord is spelt on, so Bb is bVII in C major and C#dim7 is #i°7. A lone note
+ * ("(A)" from nameChord) becomes its scale degree in parentheses, "(1)".
+ */
 export function romanNumeral(chordName: string, key: SongKey): string {
   if (chordName === '-') return '-';
-  const chord = parseChord(chordName.split(' ')[0]);
+  const token = chordName.split(' ')[0];
+  const lone = /^\((.+)\)$/.exec(token);
+  const symbol = lone ? lone[1] : token;
+  const chord = parseChord(symbol);
   const tonic = pitchClass(key.tonic);
   if (!chord || tonic === null) return '?';
   const relative = (chord.root - tonic + 12) % 12;
-  // The spelling parseChord reads back to the same root: the plain step first, then a flat, then a sharp.
-  let numeral: string | null = null;
+  const reads = (degree: number, accidental: number) => ((romanStep(degree, accidental, key.scale) % 12) + 12) % 12 === relative;
+  const letterDegree = ((letterOf(symbol) - letterOf(key.tonic)) % 7 + 7) % 7;
+  // The spelling parseChord reads back to the same root: on the chord's own letter, else the plain step, a flat, a sharp.
+  let step: { degree: number; accidental: number } | null = null;
+  for (const accidental of [0, -1, 1]) if (!step && reads(letterDegree, accidental)) step = { degree: letterDegree, accidental };
   for (const accidental of [0, -1, 1]) {
-    const degree = ROMANS.findIndex((_, index) => romanStep(index, accidental, key.scale) % 12 === relative);
-    if (degree >= 0) { numeral = `${accidental < 0 ? 'b' : accidental > 0 ? '#' : ''}${ROMANS[degree]}`; break; }
+    const degree = step ? -1 : ROMANS.findIndex((_, index) => reads(index, accidental));
+    if (degree >= 0) step = { degree, accidental };
   }
-  if (!numeral) return '?';
+  if (!step) return '?';
+  const sign = step.accidental < 0 ? 'b' : step.accidental > 0 ? '#' : '';
+  if (lone) return `(${sign}${step.degree + 1})`;
+  const numeral = `${sign}${ROMANS[step.degree]}`;
   const base = chord.third === 3 ? numeral.toLowerCase() : numeral;
   const suffixes: Record<string, string> = {
     '': '', m: '', dim: '°', aug: '+', sus2: 'sus2', sus4: 'sus4', '5': '5', '6': '6', m6: '6', '6/9': '6/9', '7': '7', maj7: 'maj7', m7: '7',
@@ -277,9 +380,12 @@ export function romanNumeral(chordName: string, key: SongKey): string {
   return `${base}${suffixes[chord.suffix] ?? ''}`;
 }
 
-/** Up to `voices` pitch classes in the order a voicing needs them: root, third, seventh or sixth, fifth, then colour tones. */
+/**
+ * Up to `voices` pitch classes in the order a voicing needs them: root, third, seventh or sixth, fifth, then colour
+ * tones from the top down, since the highest one names the chord (a four-voice C13 keeps the 13th and drops the 9th).
+ */
 function voicingClasses(chord: ParsedChord, voices: number): number[] {
-  const order = [0, chord.third, chord.seventh ?? chord.sixth, chord.fifth, ...chord.extensions.map(interval => interval - 12)]
+  const order = [0, chord.third, chord.seventh ?? chord.sixth, chord.fifth, ...[...chord.extensions].sort((a, b) => b - a).map(interval => interval - 12)]
     .filter((interval): interval is number => interval !== null)
     .map(interval => (chord.root + interval) % 12);
   const unique = [...new Set(order)];
@@ -370,18 +476,22 @@ function chordDegreeInterval(chord: ParsedChord, degree: number, key: SongKey): 
 
 /**
  * The MIDI note of a degree for write_notes relativeTo. chord: chord tones of `chord` with its root in `octave`;
- * scale: scale degrees of the key with the tonic in `octave`. accidental is -1, 0 or 1; negative degrees lie an octave lower.
+ * scale: scale degrees of the key with the tonic in `octave` (pentatonic and blues keys count the steps of their major
+ * or minor scale, so 5 is the fifth and 8 the octave). accidental is -1, 0 or 1 and reads like a Roman numeral's: against
+ * the major scale unless the key or chord already alters that step, so b3 is a minor third and b7 a minor seventh in
+ * every key, and #7 the leading tone in minor. Negative degrees lie an octave lower.
  */
 export function degreePitch(degree: number, accidental: number, octave: number, relativeTo: 'chord' | 'scale', key: SongKey, chord: ParsedChord): number {
   const n = Math.abs(degree);
+  const base = (n - 1) % 7, octaves = 12 * Math.floor((n - 1) / 7);
   let pitch: number;
-  if (relativeTo === 'chord') pitch = (octave + 1) * 12 + chord.root + chordDegreeInterval(chord, n, key);
-  else {
-    const tonic = pitchClass(key.tonic) ?? 0;
-    const steps = SCALES[key.scale] ?? SCALES.major;
-    pitch = (octave + 1) * 12 + tonic + steps[(n - 1) % steps.length] + 12 * Math.floor((n - 1) / steps.length);
-  }
-  return pitch + accidental - (degree < 0 ? 12 : 0);
+  if (relativeTo === 'chord') {
+    let own = chordDegreeInterval(chord, base + 1, key);
+    // A sus chord's 2 or 4 stands in for its third; altering the third means the minor or major third.
+    if (base === 2 && accidental !== 0 && own !== 3 && own !== 4) own = 4;
+    pitch = (octave + 1) * 12 + chord.root + alterStep(own, SCALES.major[base], accidental) + octaves;
+  } else pitch = (octave + 1) * 12 + (pitchClass(key.tonic) ?? 0) + romanStep(base, accidental, key.scale) + octaves;
+  return pitch - (degree < 0 ? 12 : 0);
 }
 
 /** Moves a pitch by scale steps of the key; a note outside the key keeps its offset from the scale note below it. */

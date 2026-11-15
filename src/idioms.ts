@@ -6,8 +6,9 @@
 // tom-high, crash, ride, cowbell, shaker). With relativeTo 'chord' a number is a tone of the chord being played:
 // 1 root, 3 third, 5 fifth, 7 seventh, 2/4/6 the scale steps between, 8 the root an octave up, 9 the ninth, 10 and 12
 // the third and fifth above the octave, -5 the fifth below the root. With relativeTo 'scale' it is a scale degree of
-// the key; # raises a degree by a semitone (write #1 for the flat second: b2 to b7 would read as the notes B2 to B7).
-// Roman numerals count the key's own scale steps.
+// the key (pentatonic and blues keys count the steps of their major or minor scale). b and # read against the major
+// scale unless the key or chord already alters that step, as Roman numerals do: b3 is a minor third and b7 a minor
+// seventh in every key, #7 the leading tone in minor, b2 the flat second. Roman numerals count the key's own scale steps.
 
 export type IdiomKind = 'groove' | 'bass' | 'arp' | 'comping' | 'melody' | 'fill' | 'transition' | 'progression' | 'sfx';
 
@@ -219,7 +220,7 @@ const GROOVES: Idiom[] = [
     description: 'Barely there: one soft kick per bar, a lonely rim and a shaker whose ghost notes drop out at random (o?0.6 skips each one with a 60% chance), so the two bars differ. For caves, space and exploration; leave it out entirely in the quietest sections.',
     tags: ['ambient', 'cave', 'mysterious', 'calm', 'space', 'exploration', 'night'], bpm: [60, 90], bars: 2,
     drums: {
-      kick: 'x---------------|--------x-------',
+      kick: 'o---------------|--------o-------',
       rim: '----------x-----|------x---------',
       shaker: '[o?0.6-]!8|[o?0.6-]!8',
     },
@@ -349,15 +350,21 @@ const BASS: Idiom[] = [
   },
   {
     id: 'bass-walking', kind: 'bass', name: 'Walking bass',
-    description: 'Quarter notes stepping up from the root (1 2 3 5) and down from the octave in the second bar, one bar per chord. Jazz, swing and lo-fi; set swing and use a round bass (fm-bass, sub-bass).',
+    description: 'Quarter notes stepping up from the root (1 2 3 5) and down from the octave in the second bar, one bar per chord. Jazz, swing and lo-fi; the quarters stay even, so let the drums carry the swing (triplet shuffle), and use a round bass (fm-bass, sub-bass).',
     tags: ['jazz', 'swing', 'lofi', 'town', 'shop', 'cozy', 'lounge'], bpm: [80, 160], bars: 2, relativeTo: 'chord', octave: 2, follow: 'chord',
     lines: ['1:4 2:4 3:4 5:4 | 8:4 5:4 3:4 2:4'],
   },
   {
     id: 'bass-boogie', kind: 'bass', name: 'Boogie-woogie walk',
-    description: 'Eighths up and down the chord with the sixth (1 3 5 6 8 6 5 3): rock and roll and boogie over major or dominant chords. Pair it with the triplet shuffle or song swing and the 12-bar blues.',
+    description: 'Straight eighths up and down the chord with the sixth (1 3 5 6 8 6 5 3): rock and roll and boogie over major or dominant chords. Song swing leaves eighths straight; with the triplet shuffle use the shuffle boogie instead.',
     tags: ['blues', 'boogie', 'rock', 'swing', 'tavern', 'retro', 'town'], bpm: [100, 170], bars: 1, relativeTo: 'chord', octave: 2, follow: 'chord', scale: 'major',
     lines: ['1:2 3:2 5:2 6:2 8:2 6:2 5:2 3:2'],
+  },
+  {
+    id: 'bass-boogie-shuffle', kind: 'bass', name: 'Shuffle boogie',
+    description: 'The boogie walk (1 3 5 6 8 6 5 3) in shuffled eighths, long-short on the triplet grid (grid 3): the left hand of boogie-woogie piano and the blues bass. Lock it with the triplet shuffle over the 12-bar blues.',
+    tags: ['blues', 'boogie', 'shuffle', 'swing', 'tavern', 'retro', 'town'], bpm: [90, 160], bars: 1, grid: 3, relativeTo: 'chord', octave: 2, follow: 'chord', scale: 'major',
+    lines: ['1:2 3:1 5:2 6:1 8:2 6:1 5:2 3:1'],
   },
   {
     id: 'bass-funk', kind: 'bass', name: 'Syncopated funk bass',
@@ -379,13 +386,13 @@ const BASS: Idiom[] = [
   },
   {
     id: 'bass-trap-808', kind: 'bass', name: 'Trap 808 slides',
-    description: 'Long sub notes that slide (~) up to the octave and down to the fifth below, leaving gaps for the kick; use a sine sub patch with glide (sub-bass) and the trap groove. Octave 1 suits tonics from G to B; for C to F# use octave 2, or the sub drops below 30 Hz.',
+    description: 'Long sub notes that slide (~) up to the octave and back, then drop to the fifth below and slide back up, leaving gaps for the kick; use a sine sub patch with glide (sub-bass) and the trap groove. Octave 1 suits tonics from A to B; for C to G# use octave 2, or the sub drops below 30 Hz.',
     tags: ['trap', 'hiphop', 'dark', 'boss', 'tense', 'urban'], bpm: [130, 150], bars: 2, relativeTo: 'chord', octave: 1, follow: 'chord',
     lines: ['1:7 r:1 1:2 ~8:4 ~1:2 | 1:6 r:2 -5:4 ~1:4'],
   },
   {
     id: 'bass-waltz', kind: 'bass', name: 'Waltz bass',
-    description: 'The "oom" of a waltz: the root on beat 1, the fifth below on beat 1 of the next bar. Set timeSignature [3, 4]; add the waltz oom-pah comping for the "pah".',
+    description: 'The "oom" of a waltz: the root on beat 1, the fifth below on beat 1 of the next bar, for chords that last two bars (set_chords "i | _ | VI | _"); when the chord changes every bar, play 1:4 r:8 in both bars. Set timeSignature [3, 4]; add the waltz oom-pah comping for the "pah".',
     tags: ['waltz', 'town', 'cozy', 'ballroom', 'fairy', 'orchestral'], timeSignature: [3, 4], bars: 2, relativeTo: 'chord', octave: 2, follow: 'chord',
     lines: ['1:4 r:8 | -5:4 r:8'],
   },
@@ -434,7 +441,7 @@ const ARPS: Idiom[] = [
   },
   {
     id: 'arp-broken-chord', kind: 'arp', name: 'Broken chord (piano)',
-    description: 'Eighths that open the chord over an octave and a half and come back (1 5 8 10 12 10 8 5): the piano accompaniment of ballads and sad scenes. Use e-piano or marimba, one bar per chord.',
+    description: 'Eighths that open the chord over an octave and a fifth and come back (1 5 8 10 12 10 8 5): the piano accompaniment of ballads and sad scenes. Use e-piano or marimba, one bar per chord.',
     tags: ['piano', 'ballad', 'sad', 'emotional', 'orchestral', 'town', 'calm'], bars: 1, relativeTo: 'chord', octave: 3, follow: 'chord',
     lines: ['1:2 5:2 8:2 10:2 12:2 10:2 8:2 5:2'],
   },
@@ -458,7 +465,7 @@ const ARPS: Idiom[] = [
   },
   {
     id: 'arp-ambient-ninths', kind: 'arp', name: 'Ambient ninth shimmer',
-    description: 'Four chord tones with the ninth (1 5 9 10) cycling over eighth-note triplets (grid 3), so the figure drifts against the beat. Caves, space and dreams; use glass-pad or bell with reverb.',
+    description: 'Four chord tones with the ninth (1 5 9 10) cycling over eighth-note triplets (grid 3), so the figure drifts against the beat. Caves, space and dreams; use glass-pad or bell with reverb. Over iii in major or v in minor the key makes the 9 a harsh minor ninth: write that chord as m9 (Em9) or play 8 there.',
     tags: ['ambient', 'dreamy', 'space', 'mysterious', 'cave', 'calm'], bars: 1, grid: 3, relativeTo: 'chord', octave: 4, follow: 'chord',
     lines: ['(1:1 5:1 9:1 10:1)!3'],
   },
@@ -483,13 +490,13 @@ const COMPING: Idiom[] = [
   },
   {
     id: 'comp-lofi-rhodes', kind: 'comping', name: 'Lo-fi Rhodes comping',
-    description: 'Open seventh voicings (1 5 7 10) and rootless ninths (3 7 9) with short re-hits and a lazy anticipation on the "a" of 1, laid back under swing 0.2-0.4. Use e-piano with a little chorus over ii-V-I or the lofi turnaround.',
+    description: 'Open seventh voicings (1 5 7 10) and rootless ninths (3 7 9) with short re-hits and a lazy anticipation on the "a" of 1, laid back under swing 0.2-0.4. Use e-piano with a little chorus over ii-V-I or the lofi turnaround; over iii write the chord as m9 (Em9), or the key makes its 9 a minor ninth.',
     tags: ['lofi', 'jazz', 'chill', 'cozy', 'rain', 'study', 'town', 'shop'], bpm: [70, 95], bars: 2, relativeTo: 'chord', octave: 3, follow: 'chord',
     lines: ["[1 5 7 10]:6 [1 5 7 10]:2' r:4 [3 7 9]:3 r:1 | r:3 [1 5 7 10]:4' r:5 [3 7 9]:2' r:2"],
   },
   {
     id: 'comp-power-stabs', kind: 'comping', name: 'Power chord stabs',
-    description: 'Root, fifth and octave hit short and syncopated: rock and metal stabs for battles and bosses. Double it with a distorted saw (fx.drive) and leave the downbeats to the kick.',
+    description: 'Root, fifth and octave hit short on beats 1 and 2, then syncopated on the "and" of 3 and just after 4: rock and metal stabs for battles and bosses. Double it with a distorted saw (fx.drive) and land the kick with the first stab.',
     tags: ['rock', 'metal', 'battle', 'boss', 'heroic', 'action'], bars: 1, relativeTo: 'chord', octave: 3, follow: 'chord',
     lines: ["[1 5 8]:2' r:2 [1 5 8]:2' r:4 [1 5 8]:2' r:1 [1 5 8]:3"],
   },
@@ -513,7 +520,7 @@ const COMPING: Idiom[] = [
   },
   {
     id: 'comp-waltz-oom-pah', kind: 'comping', name: 'Waltz oom-pah-pah',
-    description: 'Bass on beat 1 (root, then the fifth below) and short chords on beats 2 and 3, in two voices of one pattern. Set timeSignature [3, 4]; for town squares, carnivals and fairy tales.',
+    description: 'Bass on beat 1 (root, then the fifth below) and short chords on beats 2 and 3, in two voices of one pattern, for chords that last two bars; with a new chord every bar, keep the root in both bars. Set timeSignature [3, 4]; for town squares, carnivals and fairy tales.',
     tags: ['waltz', 'town', 'cozy', 'ballroom', 'fairy', 'carnival', 'orchestral'], timeSignature: [3, 4], bars: 2, relativeTo: 'chord', octave: 2, follow: 'chord',
     lines: ['1:4 r:8 | -5:4 r:8', "r:4 [10 12 15]:4' [10 12 15]:4' | r:4 [10 12 15]:4' [10 12 15]:4'"],
   },
@@ -550,7 +557,7 @@ const MELODIES: Idiom[] = [
   },
   {
     id: 'melody-cozy', kind: 'melody', name: 'Cozy motif',
-    description: 'Gentle pentatonic eighths around the sixth (3 5 6 5 3 2) settling on the third: warm and unhurried. Towns, homes and shops; marimba, e-piano or soft-lead, with light swing.',
+    description: 'Gentle pentatonic eighths around the sixth (3 5 6 5 3 2) settling on the third: warm and unhurried. Towns, homes and shops; marimba, e-piano or soft-lead.',
     tags: ['cozy', 'town', 'village', 'home', 'calm', 'lofi', 'shop'], bpm: [80, 115], bars: 2, relativeTo: 'scale', octave: 4, scale: 'major',
     lines: ['3:2 5:2 6:4 5:2 3:2 2:4 | 1:2 2:2 3:4 r:8'],
   },
@@ -671,7 +678,7 @@ const PROGRESSIONS: Idiom[] = [
   },
   {
     id: 'blues-12-bar', kind: 'progression', name: '12-bar blues',
-    description: 'The twelve-bar blues with dominant sevenths and a turnaround on V7 (C7 F7 C7 C7 F7 F7 C7 C7 G7 F7 C7 G7 in C). Taverns, saloons and retro rock; boogie bass and triplet shuffle.',
+    description: 'The twelve-bar blues with dominant sevenths and a turnaround on V7 (C7 F7 C7 C7 F7 F7 C7 C7 G7 F7 C7 G7 in C). Taverns, saloons and retro rock; shuffle boogie bass and triplet shuffle.',
     tags: ['blues', 'rock', 'boogie', 'swing', 'tavern', 'retro'], bars: 12, scale: 'major',
     progression: 'I7 | IV7 | I7 | I7 | IV7 | IV7 | I7 | I7 | V7 | IV7 | I7 | V7',
   },
@@ -747,7 +754,7 @@ const SFX: Idiom[] = [
   },
   {
     id: 'sfx-charge-up', kind: 'sfx', name: 'Charge-up',
-    description: 'A pulse tone that rises an octave and a half on an accelerating curve (pitchEnv target 19, curve 0.5) under fast repeated chirps (pitchEnv.repeat) and a phaser. For charging weapons and spells; it swells, so start it ahead of the release.',
+    description: 'A pulse tone that rises an octave and a fifth on an accelerating curve (pitchEnv target 19, curve 0.5) under fast repeated chirps (pitchEnv.repeat) and a phaser. For charging weapons and spells; it swells, so start it ahead of the release.',
     tags: ['charge', 'weapon', 'magic', 'spell', 'scifi', 'buildup', 'action'], bars: 0,
     layers: [
       { id: 'hum', name: 'Hum', pitch: 48, length: 1, params: { 'osc1.duty': 0.25, 'pitchEnv.target': 19, 'pitchEnv.time': 1, 'pitchEnv.curve': 0.5, 'filter.type': 'lp', 'filter.cutoff': 1200, 'filter.keyTrack': 0.5, 'amp.attack': 0.05, 'amp.decay': 0.2, 'amp.sustain': 0.9, 'amp.release': 0.08, 'fx.phaser': 0.5, 'fx.phaserRate': 3, gain: -8 } },

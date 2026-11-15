@@ -15,8 +15,9 @@
 | Generators | Every category starts at once, stays within the level budget and matches the Sound Guide's ranges. |
 | Documents | Broken documents are rejected with a reason; profile rules warn, or reject when binding; operations are atomic. |
 | Edit scope | Instrument, mix, structure and song-setting changes need their permission; locked layers and tracks stay unchanged; an edit to a reused pattern that leaks into other bars is rejected and names them. |
-| Notation | Lines, chords, holds, triplets and drum lanes parse; wrong bars are reported with line, bar and count; formatting round-trips. |
-| Songs | Notes play at their place, swing delays off-beats, loops repeat without a gap, seeking restarts held notes, solo and mute work, stems ignore mute. |
+| Notation | Lines, chords, holds, triplets and drum lanes parse; wrong bars are reported with line, bar and count; formatting round-trips. Progressions in odd meters round-trip. |
+| Music theory | Notes and chords are spelt in the key (Bb and Ab in C major, C# in D minor, Cb in Gb major); Roman numerals follow the spelling (#i°7, bVII); vii° in minor is the leading-tone chord; degree accidentals read like Roman numerals; MIDI key signatures follow the spelt tonic. |
+| Songs | Notes play at their place, swing delays the second and fourth sixteenth of each beat (also when played timing moves them a little), loops repeat without a gap and restart notes held into the loop, seeking restarts held notes, solo and mute work, stems ignore mute. |
 | Song analysis | Chords per bar (including ninth, thirteenth and altered chords and shell voicings), key fit, sustained clashes, silent bars, loop seam and per-track levels match constructed songs; noise-only tracks stay out of the harmony and get a lane in the piano roll. |
 | Files | WAV and MIDI bytes match golden files; WAV loop points round-trip; Ogg keeps the exact frame count. |
 | Store | Revisions, idempotency and runs survive a restart; interrupted runs resume; deleting a project removes everything that belongs to it. |

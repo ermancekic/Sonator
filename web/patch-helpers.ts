@@ -82,7 +82,7 @@ export const PARAM_LABELS: Record<string, string> = {
   'arp.steps': msg('Arpeggio-Schritte'), 'arp.rate': msg('Arpeggio-Tempo'), 'arp.loop': msg('Arpeggio wiederholen'),
   'lfo.shape': msg('Form'), 'lfo.rate': msg('Tempo'), 'lfo.delay': msg('Verzögerung'), 'lfo.pitch': msg('Vibrato'), 'lfo.amp': msg('Tremolo'),
   'lfo.cutoff': msg('Filter-Wobble'), 'lfo.duty': msg('Pulsbreiten-Modulation'),
-  'filter.type': msg('Typ'), 'filter.cutoff': msg('Frequenz'), 'filter.resonance': msg('Resonanz'), 'filter.envAmount': msg('Hüllkurve'), 'filter.keyTrack': msg('Tonhöhen-Folge'),
+  'filter.type': msg('Typ'), 'filter.cutoff': msg('Frequenz'), 'filter.resonance': msg('Resonanz'), 'filter.envAmount': msg('Hüllkurve'), 'filter.keyTrack': msg('Keytracking'),
   'filter.env.attack': msg('Attack'), 'filter.env.decay': msg('Decay'), 'filter.env.sustain': msg('Sustain'), 'filter.env.release': msg('Release'),
   'fx.drive': msg('Verzerrung'), 'fx.bits': msg('Bit-Tiefe'), 'fx.downsample': msg('Abtastraten-Reduktion'), 'fx.chorus': msg('Chorus'),
   gain: msg('Pegel'),

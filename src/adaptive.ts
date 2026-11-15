@@ -15,10 +15,18 @@ export interface AdaptiveEntry {
 export interface AdaptiveManifest {
   kind: 'sonator-adaptive'; version: 1;
   name: string; sampleRate: number; bpm: number; timeSignature: [number, number]; beatsPerBar: number;
+  /** Tempo in beats per minute, a beat being the time signature's note value (see beatTempo); bpm counts quarter notes. */
+  beatBpm: number;
   loop: { fromBar: number; toBar: number };
   files: AdaptiveEntry[];
   notes: string[];
 }
+
+/**
+ * Tempo in beats per minute for engines that sync to beats and bars. A song's bpm counts quarter notes while its beats
+ * are the time signature's note value: in 6/8 at 120 bpm a bar holds six eighths at 240 per minute, in 2/2 two halves at 60.
+ */
+export const beatTempo = (doc: { bpm: number; timeSignature: [number, number] }) => doc.bpm * doc.timeSignature[1] / 4;
 
 /**
  * A Godot 4.3+ EditorScript (File > Run in the script editor). It sets loop, BPM and beat counts in the import settings
@@ -53,7 +61,7 @@ export function godotScript(manifestFile: string, name: string): string {
     `${t}${t}${t}continue`,
     `${t}${t}config.set_value("params", "loop", entry.loop)`,
     `${t}${t}config.set_value("params", "loop_offset", 0.0)`,
-    `${t}${t}config.set_value("params", "bpm", float(manifest.bpm))`,
+    `${t}${t}config.set_value("params", "bpm", float(manifest.beatBpm))`,
     `${t}${t}config.set_value("params", "beat_count", int(entry.beats))`,
     `${t}${t}config.set_value("params", "bar_beats", int(manifest.beatsPerBar))`,
     `${t}${t}config.save(path + ".import")`,

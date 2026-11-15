@@ -66,13 +66,15 @@ export class Voice {
   private patch!: Patch;
   private mod: ChannelModulation = { pitch: 0, cutoff: 0 };
   private wave1 = 0; private wave2 = 0; private lfoShape = 0; private filterType = 0;
-  private pitch = 60;
+  pitch = 60;
   private amplitude = 1;
   private age = 0;
   private gate = 0;
   // articulation: glide start pitch, start age and length in frames; vibrato and bend depth
   private glideFrom = 60; private glideStart = 0; private glideFrames = 0;
   private vib = 0; private bend = 0;
+  // Age at which the bend starts: 0, or the moment a glide continued this voice with a new note.
+  private bendStart = 0;
   // amp envelope
   private env = 0; private stage = 0; private attackInc = 0; private decayCoef = 0; private releaseCoef = 0; private sustain = 0;
   // oscillators
@@ -100,7 +102,7 @@ export class Voice {
     this.lfoShape = LFO_ID[patch.lfo.shape]; this.filterType = FILTER_ID[patch.filter.type];
     this.pitch = pitch;
     this.glideFrom = pitch; this.glideStart = 0; this.glideFrames = 0;
-    this.vib = sources.articulation?.vib ?? 0; this.bend = sources.articulation?.bend ?? 0;
+    this.vib = sources.articulation?.vib ?? 0; this.bend = sources.articulation?.bend ?? 0; this.bendStart = 0;
     const v = velocity / 127;
     this.amplitude = v * Math.sqrt(v);
     this.age = 0;
@@ -142,7 +144,7 @@ export class Voice {
     this.glideStart = this.age; this.glideFrames = Math.max(1, glideFrames);
     this.pitch = pitch;
     this.gate = this.age + Math.max(1, gateFrames);
-    this.vib = articulation?.vib ?? 0; this.bend = articulation?.bend ?? 0;
+    this.vib = articulation?.vib ?? 0; this.bend = articulation?.bend ?? 0; this.bendStart = this.age;
     if (this.stage === 2 && !this.killed) this.stage = 1;
   }
 
@@ -182,7 +184,7 @@ export class Voice {
     }
     // Pitch in semitones
     let semis = this.basePitch(ageFrames) + lfo.pitch * lfoValue + this.mod.pitch;
-    if (this.bend !== 0) semis += this.bend * Math.min(1, ageFrames / this.gate);
+    if (this.bend !== 0) semis += this.bend * Math.min(1, Math.max(0, ageFrames - this.bendStart) / Math.max(1, this.gate - this.bendStart));
     if (this.vib > 0) semis += this.vib * Math.min(1, t / VIBRATO_FADE) * sin(TAU * VIBRATO_HZ * t);
     if (pitchEnv.amount !== 0 || pitchEnv.target !== 0) {
       const local = pitchEnv.repeat > 0 ? t % (1 / pitchEnv.repeat) : t;
@@ -434,6 +436,8 @@ export class Channel {
 
   /** Fades out everything that sounds (drum choke, seek). */
   silence() { for (const voice of this.voices) voice.kill(); }
+  /** Fades out the voices that sound a pitch, so a note restarted at a loop seam does not double. */
+  release(pitch: number) { for (const voice of this.voices) if (voice.active && !voice.killed && voice.pitch === pitch) voice.kill(); }
 
   get busy(): boolean {
     if (this.tail > 0) return true;

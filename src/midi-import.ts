@@ -2,7 +2,7 @@
 // program, drums mapped onto the kit lanes, notes cut into reusable patterns (identical chunks become one pattern).
 import { LIMITS } from './rules.js';
 import { DEFAULT_MASTER, DRUM_KITS, findInstrument, findKit } from './presets.js';
-import { SCALES, pitchClass } from './theory.js';
+import { SCALES } from './theory.js';
 import { PPQ, type MusicDocument, type Note, type Pattern, type SongKey, type Track } from './types.js';
 import type { ParsedMidi } from './midi.js';
 
@@ -16,16 +16,16 @@ const PROGRAMS: [number, number, string][] = [
 const DRUM_ALIASES: Record<number, number> = { 35: 36, 40: 38, 41: 45, 43: 45, 44: 42, 48: 47, 52: 49, 55: 49, 57: 49, 53: 51, 59: 51, 54: 70, 69: 70, 82: 70, 75: 37, 76: 37, 77: 37 };
 const NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const MAJOR_BY_FIFTHS = ['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#'];
+const MINOR_BY_FIFTHS = ['Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#', 'G#', 'D#', 'A#'];
 
 export interface MidiImportReport { tracks: { name: string; id: string; kind: 'synth' | 'drums'; instrument: string; notes: number; patterns: number }[]; droppedNotes: number; key: string; keySource: 'file' | 'detected'; bars: number }
 
 /** The key from the file's key signature, or the major or minor key whose scale covers most of the sounding notes. */
 function detectKey(midi: ParsedMidi): { key: SongKey; source: 'file' | 'detected' } {
   if (midi.key && midi.key.fifths >= -7 && midi.key.fifths <= 7) {
-    const major = MAJOR_BY_FIFTHS[midi.key.fifths + 7];
-    if (!midi.key.minor) return { key: { tonic: major, scale: 'major' }, source: 'file' };
-    const pc = (pitchClass(major)! + 9) % 12;
-    return { key: { tonic: NAMES[pc], scale: 'minor' }, source: 'file' };
+    // Minor keys are named from their own signature, so five sharps give G# minor, not Ab minor.
+    if (midi.key.minor) return { key: { tonic: MINOR_BY_FIFTHS[midi.key.fifths + 7], scale: 'minor' }, source: 'file' };
+    return { key: { tonic: MAJOR_BY_FIFTHS[midi.key.fifths + 7], scale: 'major' }, source: 'file' };
   }
   const weights = new Float64Array(12);
   for (const track of midi.tracks) if (track.channel !== 9) for (const note of track.notes) weights[note.pitch % 12] += note.length;

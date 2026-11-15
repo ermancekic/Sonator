@@ -393,8 +393,11 @@ class SongRenderer extends PullRenderer {
       const duckSource = track.inserts?.duck ? busOf.get(track.inserts.duck.source) ?? -1 : -1;
       buses.push({ id: track.id, channels, automation: track.automation ?? [], inserts: track.inserts, duckSource, sends: { ...track.sends }, panAutomated });
       for (const note of flattenTrack(doc, track, spans)) {
-        // Swing delays the second and fourth sixteenth of every beat; everything else stays on the grid.
-        const tick = doc.swing > 0 && note.start % (sixteenth * 2) === sixteenth ? note.start + doc.swing * sixteenth : note.start;
+        // Swing delays the second and fourth sixteenth of every beat, counted from the bar line (odd meters such as 7/16
+        // start every bar on the beat) and with some slack for played timing; triplets and everything else stay put.
+        const position = note.start % barTicks, step = Math.round(position / sixteenth);
+        const swung = doc.swing > 0 && step % 2 === 1 && step * sixteenth < barTicks && Math.abs(position - step * sixteenth) <= sixteenth / 4;
+        const tick = swung ? note.start + doc.swing * sixteenth : note.start;
         const frame = frameOf(tick);
         const lane = track.kind === 'drums' ? laneChannel.get(note.pitch) : undefined;
         if (track.kind === 'drums' && !lane) continue;
@@ -442,12 +445,21 @@ class SongRenderer extends PullRenderer {
     this.flush();
     this.offset = this.mixer.position - frame;
     this.next = this.lowerBound(frame);
-    // Notes that began before the playhead and still sound would otherwise stay silent until their next start.
+    this.chase(frame);
+  }
+
+  /**
+   * Starts the notes that began before `frame` and still sound there, for the frames they have left, ending at `until`
+   * at the latest. Without it they would stay silent until their next start (after a seek, or on every loop pass).
+   */
+  private chase(frame: number, until = Infinity) {
     for (let i = 0; i < this.next; i++) {
-      const event = this.events[i];
-      if (event.choke < 0 && event.frame + event.gate > frame && event.gate > this.mixer.sampleRate * 0.05) {
-        this.mixer.channels[event.channel].noteOn(event.pitch, event.velocity, event.frame + event.gate - frame);
-      }
+      const event = this.events[i], end = event.frame + event.gate;
+      if (event.choke >= 0 || end <= frame || event.gate <= this.mixer.sampleRate * 0.05) continue;
+      const channel = this.mixer.channels[event.channel];
+      // A note that also sounded at the loop end still rings from the pass before: restart it rather than double it.
+      if (end > until) channel.release(event.pitch);
+      channel.noteOn(event.pitch, event.velocity, Math.min(end, until) - frame);
     }
   }
 
@@ -457,6 +469,7 @@ class SongRenderer extends PullRenderer {
       this.offset += song - this.loopStart;
       song = this.loopStart;
       this.next = this.lowerBound(song);
+      this.chase(song, this.loopEnd);
     }
     while (this.next < this.events.length && this.events[this.next].frame <= song) {
       const event = this.events[this.next++];

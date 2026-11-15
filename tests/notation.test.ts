@@ -33,7 +33,7 @@ describe('theory', () => {
     expect(nameChord(weights(60, 67), 48)).toBe('C5');
     expect(nameChord(weights(59, 62, 65), 59)).toBe('Bdim');
     expect(nameChord(weights(58, 62, 65), 46, true)).toBe('Bb');
-    expect(nameChord(weights(60), 60)).toBe('C');
+    expect(nameChord(weights(60), 60)).toBe('(C)'); // a lone note is no chord
     expect(nameChord(new Float64Array(12), null)).toBe('-');
     // A short passing tone does not rename the chord.
     const passing = weights(60, 64, 67); passing[0] = 10; passing[4] = 10; passing[7] = 10; passing[2] = 0.5;
@@ -129,7 +129,7 @@ describe('melodic lines', () => {
     expect(fine.grid).toBe(8);
     const odd: Note = { start: 5, length: 7, pitch: 60, velocity: 100 };
     expect(formatLines([odd, { start: 96, length: 96, pitch: 62, velocity: 100 }], { bars: 1, timeSignature: four })).toMatchObject({ offGrid: [odd], lines: ['r:4 D4:4 r:8'] });
-    expect(formatLines([{ start: 0, length: 96, pitch: 61, velocity: 100 }], { bars: 1, timeSignature: four, flats: true }).lines).toEqual(['Db4:4 r:12']);
+    expect(formatLines([{ start: 0, length: 96, pitch: 61, velocity: 100 }], { bars: 1, timeSignature: four, spelling: true }).lines).toEqual(['Db4:4 r:12']);
     expect(formatLines([], { bars: 2, timeSignature: four }).lines).toEqual([]);
   });
 });

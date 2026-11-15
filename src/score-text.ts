@@ -3,7 +3,7 @@
 // are edited with read_notes and write_notes.
 import { formatDrums, formatLines } from './notation.js';
 import { chordTimeline, flattenTrack, ticksPerBar } from './timeline.js';
-import { noteName, usesFlats } from './theory.js';
+import { noteName, keySpelling } from './theory.js';
 import { PPQ, type MusicDocument, type Note } from './types.js';
 
 export const MAX_SCORE_BARS = 32;
@@ -30,7 +30,7 @@ export function readScore(doc: MusicDocument, range: { from?: number; to?: numbe
   if (from > to) throw new Error(`INVALID_BARS: bars must lie within 1-${doc.bars} with from <= to.`);
   if (to - from + 1 > MAX_SCORE_BARS) throw new Error(`INVALID_BARS: read_score shows at most ${MAX_SCORE_BARS} bars at once; read a longer song in parts.`);
   const barTicks = ticksPerBar(doc), offset = (from - 1) * barTicks, count = to - from + 1;
-  const flats = usesFlats(doc.key.tonic, doc.key.scale);
+  const spelling = keySpelling(doc.key.tonic, doc.key.scale);
   const spans = chordTimeline(doc);
   const rows: ScoreRow[] = Array.from({ length: count }, (_, index) => {
     const bar = from + index;
@@ -54,15 +54,16 @@ export function readScore(doc: MusicDocument, range: { from?: number; to?: numbe
   };
   for (const track of doc.tracks) {
     if (track.muted) continue;
+    // A synth note held from before the excerpt still sounds in it, so it opens the excerpt from its first bar line.
     const notes = flattenTrack(doc, track, spans)
-      .filter(note => note.start >= offset && note.start < to * barTicks)
-      .map(({ bar: _bar, patternId: _pattern, ...note }) => ({ ...note, start: note.start - offset }));
+      .filter(note => note.start < to * barTicks && (note.start >= offset || (track.kind === 'synth' && note.start + note.length > offset)))
+      .map(({ bar: _bar, patternId: _pattern, ...note }) => note.start >= offset ? { ...note, start: note.start - offset } : { ...note, start: 0, length: note.start + note.length - offset });
     if (!notes.length) continue;
     if (track.kind === 'drums') {
       const laneOf = new Map(track.kit.lanes.map(lane => [lane.midi, lane.id]));
       const written = formatDrums(notes, laneOf, { bars: count, timeSignature: doc.timeSignature });
       grid[track.id] = written.grid;
-      markOffGrid(track.id, written.offGrid, pitch => laneOf.get(pitch) ?? noteName(pitch, flats));
+      markOffGrid(track.id, written.offGrid, pitch => laneOf.get(pitch) ?? noteName(pitch, spelling));
       for (const [lane, cells] of Object.entries(written.lanes)) {
         cells.split('|').forEach((segment, index) => {
           if (!/[xXofr]/.test(segment)) return;
@@ -72,9 +73,9 @@ export function readScore(doc: MusicDocument, range: { from?: number; to?: numbe
       }
       continue;
     }
-    const written = formatLines(notes, { bars: count, timeSignature: doc.timeSignature, flats });
+    const written = formatLines(notes, { bars: count, timeSignature: doc.timeSignature, spelling });
     grid[track.id] = written.grid;
-    markOffGrid(track.id, written.offGrid, pitch => noteName(pitch, flats));
+    markOffGrid(track.id, written.offGrid, pitch => noteName(pitch, spelling));
     const voices = written.lines.map(line => line.split(' | '));
     for (let index = 0; index < count; index++) {
       const parts = voices.map(bars => bars[index]).filter(part => part && !/^r:\d+$/.test(part));

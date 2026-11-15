@@ -315,7 +315,7 @@ describe('song analysis and MIDI', () => {
   it('names the harmony of every bar and finds notes outside the key', () => {
     const doc = apply(blank(), [
       { op: 'add_pattern', trackId: 'lead', id: 'A', bars: 4 },
-      { op: 'write_notes', trackId: 'lead', patternId: 'A', lines: ['[A3 C4 E4]:16 | [F3 A3 C4]:8 [G3 B3 D4]:8 | [C4 E4 G4]:16 | [E3 G#3 B3]:16'] },
+      { op: 'write_notes', trackId: 'lead', patternId: 'A', lines: ['[A3 C4 E4]:16 | [F3 A3 C4]:8 [G3 B3 D4]:8 | [C4 E4 G4]:12 D#4:4 | [E3 G#3 B3]:16'] },
       { op: 'add_pattern', trackId: 'bass', id: 'A', bars: 4 },
       { op: 'write_notes', trackId: 'bass', patternId: 'A', lines: ['A2:12 E2:4 | F2:8 G2:8 | C2:16 | E2:16'] },
       { op: 'arrange', trackId: 'lead', sequence: 'A _ _ _', from: 1 }, { op: 'arrange', trackId: 'bass', sequence: 'A _ _ _', from: 1 },
@@ -325,12 +325,12 @@ describe('song analysis and MIDI', () => {
     const stems = doc.tracks.filter(track => track.clips.length).map(track => { const stem = renderSong(doc, { only: [track.id] }); return { id: track.id, ...stemStats(stem.left, stem.right, RATE) }; });
     const { music, issues } = analyzeSong(doc, { ...mix, sampleRate: RATE }, stems);
     expect(music.inKeyPct).toBe(95);
-    expect(music.outOfKey).toEqual([{ trackId: 'lead', bar: 4, note: 'G#3' }]);
+    expect(music.outOfKey).toEqual([{ trackId: 'lead', bar: 3, note: 'D#4' }]); // the leading tone G# of the V chord is in A minor
     expect(music.energyDb).toHaveLength(8);
     expect(music.energyDb[0]).toBeGreaterThan(-40);
     expect(music.energyDb[6]).toBeLessThan(-60);
     expect(music.tracks.map(track => [track.id, track.notes, track.range, track.maxPolyphony, track.activeBars])).toEqual([
-      ['lead', 15, ['E3', 'G4'], 3, '1-4'], ['bass', 6, ['C2', 'A2'], 1, '1-4'], ['drums', 0, null, 0, ''],
+      ['lead', 16, ['E3', 'G4'], 3, '1-4'], ['bass', 6, ['C2', 'A2'], 1, '1-4'], ['drums', 0, null, 0, ''],
     ]);
     expect(music.tracks[0].rmsDb).toBeGreaterThan(-40);
     expect(music.tracks[1].centroidHz).toBeLessThan(music.tracks[0].centroidHz);
@@ -371,13 +371,13 @@ describe('song analysis and MIDI', () => {
     expect(music.inKeyPct).toBe(100);
     expect(music.clashes).toEqual([]);
     expect(issues.map(issue => issue.code)).not.toContain('CLASH');
-    expect(music.tracks.find(track => track.id === 'rain')).toMatchObject({ unpitched: true, notes: 1, range: ['A#3', 'A#3'] });
+    expect(music.tracks.find(track => track.id === 'rain')).toMatchObject({ unpitched: true, notes: 1, range: ['Bb3', 'Bb3'] }); // the flat second of A minor
     expect(music.tracks.find(track => track.id === 'keys')!.unpitched).toBeUndefined();
     // The same note on a tonal patch counts again.
     const tonal = apply(doc, [{ op: 'set_instrument', trackId: 'rain', preset: 'warm-pad' }]).document;
     const again = analyzeSong(tonal, silence, []).music;
     expect(again.inKeyPct).toBe(75);
-    expect(again.clashes).toEqual([{ bar: 1, beat: 1, a: 'keys A3', b: 'rain A#3', beats: 4 }]);
+    expect(again.clashes).toEqual([{ bar: 1, beat: 1, a: 'keys A3', b: 'rain Bb3', beats: 4 }]);
     expect(again.tracks.find(track => track.id === 'rain')!.unpitched).toBeUndefined();
   });
   it('flags sustained semitone clashes and a jump at the loop seam', () => {

@@ -10,7 +10,7 @@ import { songFromMidi } from './midi-import.js';
 import { MIX_PRESET_NAMES, MIX_PRESETS, mixPresetOperations } from './mix-presets.js';
 import { progressionOf, sequenceOf, ticksPerBar } from './music.js';
 import { formatDrums, formatLines } from './notation.js';
-import { usesFlats } from './theory.js';
+import { keySpelling } from './theory.js';
 import { PATCH_PARAMS, paramLegend, patchDelta } from './patch.js';
 import { DRUM_KITS, INSTRUMENTS, PROFILE_PRESETS, SFX_CATEGORIES } from './presets.js';
 import { toMono } from './samples.js';
@@ -93,10 +93,10 @@ const guideRef = { version: SOUND_GUIDE.version, uri: SOUND_GUIDE.uri };
 const editInput = { expectedRevision: identifier, requestId: identifier, runId: identifier.optional() };
 
 export const NOTATION = {
-  notes: 'write_notes lines: one voice per line, events in order. event = pitch:steps, [chord]:steps, r:steps (rest) or _:steps (hold the previous note or chord, also across a bar line), with an optional @velocity (1-127). Pitches are a letter, optional # or b, and an octave: C4 is middle C. | ends a bar and every bar must add up exactly. grid = steps per quarter note (default 4, so 16 steps fill a 4/4 bar; 3, 6 or 12 for triplets). Example: "C4:4 E4:4 G4:8 | [C3 E3 G3]:16 | _:16". Macros are expanded before the bar check: C4:2!4 repeats an event 4 times; (A4:2 C5:2)!4 repeats a group; <C5 D5>:4 inside a repeated group takes the next option on each repeat; (C5 D5 E5):4 is a triplet sharing 4 steps (weights such as (C5:2 D5):3 are allowed). After the steps: ~ before the pitch glides in from the previous note (patch glide time; polyphony 1 gives the classic slide), \' staccato (half length), v or v0.5 vibrato depth in semitones, ^+2 or ^-12 bends over the note, *3 retriggers it 3 times (ratchets), ?0.3 drops it with that chance (seeded, the same every time). Chord symbols in braces voice themselves with smooth voice leading: {Am7}:16 or {V7}:8; voicing {low, high, voices} sets the register (default C3-C5, 4 voices). relativeTo "chord": numbers are chord tones of the pattern\'s reference chord (1 root, 3 third, 5 fifth, 7 seventh, 9 ninth, 8 the root an octave up, -5 the fifth below; b3 or #4 alter) and the pattern follows the chord track; relativeTo "scale": numbers are scale degrees of the key; octave puts degree 1 (default 4).',
+  notes: 'write_notes lines: one voice per line, events in order. event = pitch:steps, [chord]:steps, r:steps (rest) or _:steps (hold the previous note or chord, also across a bar line), with an optional @velocity (1-127). Pitches are a letter, optional # or b, and an octave: C4 is middle C. | ends a bar and every bar must add up exactly. grid = steps per quarter note (default 4, so 16 steps fill a 4/4 bar; 3, 6 or 12 for triplets). Example: "C4:4 E4:4 G4:8 | [C3 E3 G3]:16 | _:16". Macros are expanded before the bar check: C4:2!4 repeats an event 4 times; (A4:2 C5:2)!4 repeats a group; <C5 D5>:4 inside a repeated group takes the next option on each repeat; (C5 D5 E5):4 is a triplet sharing 4 steps (weights such as (C5:2 D5):3 are allowed). After the steps: ~ before the pitch glides in from the previous note (patch glide time; polyphony 1 gives the classic slide), \' staccato (half length), v or v0.5 vibrato depth in semitones, ^+2 or ^-12 bends over the note, *3 retriggers it 3 times (ratchets), ?0.3 drops it with that chance (seeded, the same every time). Chord symbols in braces voice themselves with smooth voice leading: {Am7}:16 or {V7}:8; voicing {low, high, voices} sets the register (default C3-C5, 4 voices). relativeTo "chord": numbers are chord tones of the pattern\'s reference chord (1 root, 3 third, 5 fifth, 7 seventh, 9 ninth, 8 the root an octave up, -5 the fifth below) and the pattern follows the chord track; relativeTo "scale": numbers are scale degrees of the key (pentatonic and blues keys count the degrees of their major or minor scale, so 5 is the fifth); octave puts degree 1 (default 4). b and # on a degree read like on Roman numerals, against the major scale unless the key or chord already alters that step: b3 is the minor third and b7 the minor seventh in every key, #7 the leading tone in minor, #4 the raised fourth.',
   drums: 'write_drums lanes: one character per step: x hit, X accent, o ghost, f flam, r roll (two hits in the step), - rest, | bar line. Macros: x(3,8) is a Euclidean rhythm of 3 hits over 8 steps (x(3,8,2) rotated by 2), [x-o-]!4 repeats a group, x? drops the hit half the time and x?0.3 drops it with that chance (seeded, the same every time). Example: { "kick": "x(3,8)x(3,8)", "snare": "[----x---]!2", "hat": "[x-x-]!3x-xr" }.',
   sequence: 'arrange sequence: one token per bar: a pattern id, A+5 or A-2 for that pattern transposed by semitones in this bar (A(+5) when a pattern is named like A-2), _ to continue a pattern longer than one bar, . for an empty bar; | is optional. Example: "A A+5 B _ | . . C C".',
-  chords: 'set_chords progression: bars split by |; chord symbols (Am7, F#m7b5, C/E, Bbmaj9) or Roman numerals counted on the key\'s own scale (in A minor "i VI III VII" is Am F C G; V7, ii°, V/V; b and # count against the major scale unless the key already alters that step, so bVII is C in D major and in D mixolydian); several chords share a bar evenly ("C G" falls on beats 1 and 3 in 4/4); _ holds, . is no chord, % repeats the previous bar. Patterns with follow chord, scale or root play along: write a figure once against the tonic chord (or the pattern\'s chordRef) and place it under every chord.',
+  chords: 'set_chords progression: bars split by |; chord symbols (Am7, F#m7b5, C/E, Bbmaj9) or Roman numerals counted on the key\'s own scale (in A minor "i | VI | III | VII" is Am F C G, one chord per bar; V7, ii°, V/V; vii° and vi° in a minor key are the raised leading tone and sixth, G#dim and F#dim in A minor; b and # count against the major scale unless the key already alters that step, so bVII is C in D major and in D mixolydian); several chords share a bar evenly ("C G" falls on beats 1 and 3 in 4/4); _ holds, . is no chord, % repeats the previous bar. Patterns with follow chord, scale or root play along: write a figure once against the tonic chord (or the pattern\'s chordRef) and place it under every chord.',
   automation: 'set_automation points: "bar:value" pairs counted from bar 1 (2.5 is the middle of bar 2), e.g. "1:-18 5:0 13:0 17:-60" fades in over four bars and out at the end. volume: dB added to the track volume; pan -1..1; cutoff and pitch: semitones; reverb and delay: send 0..1. curve linear (default) or step.',
 };
 
@@ -179,7 +179,7 @@ export function createMcpServer(store: Store, studio: Studio, exportDir: string,
     const options = { bars: pattern.bars, timeSignature: document.timeSignature };
     const content = track.kind === 'drums'
       ? (() => { const written = formatDrums(pattern.notes, new Map(track.kit.lanes.map(lane => [lane.midi, lane.id])), options); return { drums: Object.fromEntries(Object.entries(written.lanes).filter(([, cells]) => /[xXofr]/.test(cells))), grid: written.grid }; })()
-      : (() => { const written = formatLines(pattern.notes, { ...options, flats: usesFlats(document.key.tonic, document.key.scale) }); return { lines: written.lines, grid: written.grid, ...(pattern.follow ? { follow: pattern.follow } : {}), ...(pattern.chordRef ? { chordRef: pattern.chordRef } : {}) }; })();
+      : (() => { const written = formatLines(pattern.notes, { ...options, spelling: keySpelling(document.key.tonic, document.key.scale) }); return { lines: written.lines, grid: written.grid, ...(pattern.follow ? { follow: pattern.follow } : {}), ...(pattern.chordRef ? { chordRef: pattern.chordRef } : {}) }; })();
     return store.saveIdiom(input.projectId, {
       kind: input.kind, name: input.name, description: input.description, tags: input.tags, bars: pattern.bars, timeSignature: document.timeSignature,
       bpm: [document.bpm, document.bpm], key: `${document.key.tonic} ${document.key.scale}`, source: { assetId: asset.id, revisionId: revision.id, trackId: track.id, patternId: pattern.id }, ...content,
@@ -211,7 +211,7 @@ export function createMcpServer(store: Store, studio: Studio, exportDir: string,
     const patterns = input.patternId === undefined ? track.patterns : track.patterns.filter(pattern => pattern.id === input.patternId);
     if (input.patternId !== undefined && !patterns.length) throw new AppError('UNKNOWN_PATTERN', `Track ${track.id} has no pattern ${input.patternId}. Patterns: ${track.patterns.map(pattern => pattern.id).join(', ') || 'none'}.`, 404);
     const barTicks = ticksPerBar(document);
-    const flats = usesFlats(document.key.tonic, document.key.scale);
+    const spelling = keySpelling(document.key.tonic, document.key.scale);
     return {
       assetId: input.assetId, revisionId: revision.id, trackId: track.id, kind: track.kind, sequence: sequenceOf(document, track),
       ...(track.kind === 'drums' ? { lanes: track.kit.lanes.map(lane => lane.id) } : {}),
@@ -227,7 +227,7 @@ export function createMcpServer(store: Store, studio: Studio, exportDir: string,
           // Silent lanes are left out; write_drums leaves lanes it is not given untouched anyway.
           return { ...base, grid, lanes: Object.fromEntries(Object.entries(lanes).filter(([, cells]) => /[xXofr]/.test(cells))), ...(offGrid.length ? { offGrid } : {}) };
         }
-        const { grid, lines, offGrid } = formatLines(notes, { ...options, flats });
+        const { grid, lines, offGrid } = formatLines(notes, { ...options, spelling });
         return { ...base, grid, lines, ...(offGrid.length ? { offGrid } : {}) };
       }),
     };
@@ -463,7 +463,8 @@ export function idiomUse(idiom: Idiom) {
     return {
       operation: { op: 'write_notes', lines: idiom.lines, ...(idiom.grid ? { grid: idiom.grid } : {}), ...(idiom.relativeTo ? { relativeTo: idiom.relativeTo } : {}), ...(idiom.octave !== undefined ? { octave: idiom.octave } : {}) },
       pattern: { bars: idiom.bars, ...(idiom.follow ? { follow: idiom.follow } : {}) },
-      ...(idiom.follow ? { note: `Create the pattern with add_pattern follow "${idiom.follow}" and set a chord track with set_chords so it plays along.` } : {}),
+      ...(idiom.follow ? { note: `Create the pattern with add_pattern follow "${idiom.follow}" and set a chord track with set_chords so it plays along.` }
+        : idiom.relativeTo === 'scale' && idiom.scale ? { note: `Scale degrees of the song key; meant for a ${idiom.scale} key.` } : {}),
     };
   }
   if (idiom.progression) return { operation: { op: 'set_chords', progression: idiom.progression }, ...(idiom.scale ? { note: `Meant for a ${idiom.scale} key.` } : {}) };

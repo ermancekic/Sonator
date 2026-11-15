@@ -10,7 +10,7 @@
 // Sequence       A A B _ | . . C C+5                         pattern id, +n/-n transposes, _ continues, . is empty
 // Progression    Am | F | C G | E7 _ _ .                     chords split a bar evenly, _ holds, . is no chord
 import { PPQ, type ChordSlot, type Clip, type Note } from './types.js';
-import { noteName, parseNote } from './theory.js';
+import { noteName, parseNote, type Spelling } from './theory.js';
 import { createRng, mixSeed } from './dsp/math.js';
 
 export const GRIDS = [1, 2, 3, 4, 6, 8, 12, 24];
@@ -278,7 +278,7 @@ const modifierText = (note: Note) =>
  * Writes notes as melodic lines: equal start, length, velocity and articulation form a chord, overlapping notes go to
  * another line, and the coarsest grid that fits is chosen. Notes that fit no grid are returned separately.
  */
-export function formatLines(notes: Note[], options: { bars: number; timeSignature: [number, number]; flats?: boolean }): FormattedLines {
+export function formatLines(notes: Note[], options: { bars: number; timeSignature: [number, number]; spelling?: Spelling }): FormattedLines {
   const fits = (grid: number) => Number.isInteger(grid * 4 * options.timeSignature[0] / options.timeSignature[1]);
   const onGrid = (note: Note, ticks: number) => note.start % ticks === 0 && note.length % ticks === 0;
   const finest = PPQ / 24;
@@ -305,7 +305,7 @@ export function formatLines(notes: Note[], options: { bars: number; timeSignatur
     const voice = voices.find(entries => { const last = entries[entries.length - 1]; return last.start + last.length <= event.start; });
     if (voice) voice.push(event); else voices.push([event]);
   }
-  const name = (pitch: number) => noteName(pitch, options.flats);
+  const name = (pitch: number) => noteName(pitch, options.spelling);
   const lines = voices.map(voice => {
     const bars: string[][] = Array.from({ length: options.bars }, () => []);
     let cursor = 0;
@@ -550,16 +550,25 @@ export function parseProgression(text: string, timeSignature: [number, number], 
   return { slots, bars: rawBars.length };
 }
 
-/** Writes chord slots back as a progression over `bars` bars: each bar on the coarsest even split that holds its chords. */
+/**
+ * Writes chord slots back as a progression over `bars` bars: each bar on the coarsest even split that holds its chords,
+ * up to the four tokens per beat parseProgression accepts (a chord on beat 5 of 7/8 needs seven tokens).
+ */
 export function formatProgression(slots: ChordSlot[], timeSignature: [number, number], bars: number): string {
-  const beats = timeSignature[0];
+  const beats = timeSignature[0], most = beats * 4;
   const parts: string[] = [];
   for (let bar = 1; bar <= bars; bar++) {
     const inBar = slots.filter(slot => slot.bar === bar);
     if (!inBar.length) { parts.push('_'); continue; }
-    const split = [1, 2, 3, 4, 6, 8, 12, 16, 24, 48].find(count => inBar.every(slot => Math.abs(((slot.beat - 1) * count / beats) - Math.round((slot.beat - 1) * count / beats)) < 1e-6)) ?? 48;
+    // Parsed beats are rounded to three decimals, so allow that much slack on each position.
+    const fits = (count: number) => inBar.every(slot => {
+      const position = (slot.beat - 1) * count / beats;
+      return Math.abs(position - Math.round(position)) <= 0.0005 * count / beats + 1e-9;
+    });
+    let split = 1;
+    while (split < most && !fits(split)) split++;
     const tokens = Array<string>(split).fill('_');
-    for (const slot of inBar) tokens[Math.round((slot.beat - 1) * split / beats)] = slot.symbol;
+    for (const slot of inBar) tokens[Math.min(split - 1, Math.round((slot.beat - 1) * split / beats))] = slot.symbol;
     parts.push(tokens.join(' '));
   }
   return parts.join(' | ');

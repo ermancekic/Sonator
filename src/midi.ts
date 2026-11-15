@@ -1,6 +1,5 @@
 // Browser-safe Standard MIDI File writer (format 1: one track for tempo and metre, then one per song track) and reader.
 import { flattenTrack } from './music.js';
-import { pitchClass } from './theory.js';
 import { PPQ, type MusicDocument } from './types.js';
 
 const vlq = (value: number): number[] => {
@@ -14,7 +13,19 @@ const chunk = (id: string, data: number[]) => [...id].map(char => char.charCodeA
 
 /** Channels 0-15 without 9, which General MIDI reserves for drums. */
 const MELODIC_CHANNELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15];
-const MAJOR_FIFTHS: Record<number, number> = { 0: 0, 7: 1, 2: 2, 9: 3, 4: 4, 11: 5, 6: 6, 1: -5, 8: -4, 3: -3, 10: -2, 5: -1 };
+const LETTER_FIFTHS: Record<string, number> = { F: -1, C: 0, G: 1, D: 2, A: 3, E: 4, B: 5 };
+
+/**
+ * The key signature of a spelt tonic in fifths (sharps positive, flats negative): each sharp on the letter adds seven,
+ * each flat takes seven away, and a minor key has three fewer than its tonic's major (Gb major -6, Eb minor -6, C# major 7).
+ */
+export function keyFifths(tonic: string, minor: boolean): number {
+  const accidental = tonic[1] === '#' ? 1 : tonic[1] === 'b' ? -1 : 0;
+  let fifths = (LETTER_FIFTHS[tonic[0]?.toUpperCase()] ?? 0) + 7 * accidental - (minor ? 3 : 0);
+  if (fifths > 7) fifths -= 12;
+  if (fifths < -7) fifths += 12;
+  return fifths;
+}
 
 /**
  * The song as a MIDI file: notes, tempo, time signature and key, without the synth sounds. Muted tracks are included
@@ -23,32 +34,42 @@ const MAJOR_FIFTHS: Record<number, number> = { 0: 0, 7: 1, 2: 2, 9: 3, 4: 4, 11:
 export function encodeMidi(doc: MusicDocument): Uint8Array {
   const microseconds = Math.round(60_000_000 / doc.bpm);
   const minor = ['minor', 'dorian', 'phrygian', 'locrian', 'harmonic-minor', 'melodic-minor', 'minor-pentatonic', 'blues'].includes(doc.key.scale);
-  const tonic = pitchClass(doc.key.tonic) ?? 0;
-  const fifths = MAJOR_FIFTHS[minor ? (tonic + 3) % 12 : tonic];
+  const fifths = keyFifths(doc.key.tonic, minor);
+  const [numerator, denominator] = doc.timeSignature;
+  // MIDI clocks (24 per quarter) per metronome click: the beat, or the dotted beat of compound meters (36 in 6/8).
+  const click = (numerator % 3 === 0 && numerator > 3 && denominator >= 8 ? 3 : 1) * 96 / denominator;
   const tracks: number[][] = [[
     0, ...meta(0x51, [(microseconds >>> 16) & 255, (microseconds >>> 8) & 255, microseconds & 255]),
-    0, ...meta(0x58, [doc.timeSignature[0], Math.log2(doc.timeSignature[1]), 24, 8]),
+    0, ...meta(0x58, [numerator, Math.log2(denominator), click, 8]),
     0, ...meta(0x59, [fifths & 255, minor ? 1 : 0]),
     0, ...meta(0x2f, []),
   ]];
   let melodic = 0;
   for (const track of doc.tracks) {
     const channel = track.kind === 'drums' ? 9 : MELODIC_CHANNELS[melodic++ % MELODIC_CHANNELS.length];
-    const events: { tick: number; order: number; bytes: number[] }[] = [];
+    const notes: { start: number; end: number; pitch: number; velocity: number }[] = [];
     for (const note of flattenTrack(doc, track)) {
-      // Retriggers and flams are written out as the notes they play, so the file sounds like the render.
-      const hits = note.ret ?? 1;
-      const piece = Math.max(1, Math.floor(note.length / hits));
+      // Retriggers and flams are written out as the notes they play, so the file sounds like the render: equal hits
+      // placed as the render places them, never more hits than the note has ticks.
+      const hits = Math.max(1, Math.min(note.ret ?? 1, note.length));
       for (let hit = 0; hit < hits; hit++) {
-        const start = note.start + hit * piece, end = hit === hits - 1 ? note.start + note.length : start + piece;
-        events.push({ tick: start, order: 1, bytes: [0x90 | channel, note.pitch, note.velocity] });
-        events.push({ tick: end, order: 0, bytes: [0x80 | channel, note.pitch, 0] });
+        notes.push({ start: note.start + Math.round(hit * note.length / hits), end: note.start + Math.round((hit + 1) * note.length / hits), pitch: note.pitch, velocity: note.velocity });
       }
-      if (note.flam && note.start >= 4) {
-        events.push({ tick: note.start - 4, order: 1, bytes: [0x90 | channel, note.pitch, Math.max(1, Math.round(note.velocity * 0.55))] });
-        events.push({ tick: note.start - 1, order: 0, bytes: [0x80 | channel, note.pitch, 0] });
-      }
+      if (note.flam && note.start >= 4) notes.push({ start: note.start - 4, end: note.start - 1, pitch: note.pitch, velocity: Math.max(1, Math.round(note.velocity * 0.55)) });
     }
+    // A key sounds once per channel: a note that starts while the same pitch still sounds ends that one and keeps the
+    // later end, so every note-off belongs to the note-on before it.
+    notes.sort((a, b) => a.pitch - b.pitch || a.start - b.start || b.end - a.end);
+    for (let i = 1; i < notes.length; i++) {
+      const before = notes[i - 1], note = notes[i];
+      if (note.pitch !== before.pitch || note.start >= before.end) continue;
+      note.end = Math.max(note.end, before.end);
+      before.end = note.start;
+    }
+    const events = notes.filter(note => note.end > note.start).flatMap(note => [
+      { tick: note.start, order: 1, bytes: [0x90 | channel, note.pitch, note.velocity] },
+      { tick: note.end, order: 0, bytes: [0x80 | channel, note.pitch, 0] },
+    ]);
     // At the same tick a note ends before the next one starts, so repeated notes retrigger.
     events.sort((a, b) => a.tick - b.tick || a.order - b.order || a.bytes[1] - b.bytes[1]);
     const data = [0, ...meta(0x03, text(track.name))];
