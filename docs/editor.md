@@ -36,7 +36,7 @@ The speech-bubble tab of the inspector collects what you hear and want changed. 
 
 ## Import
 
-- *File → Import MIDI …* turns a MIDI file into a song: tracks with instruments from the General MIDI programs, drums on the kit lanes, notes cut into reusable patterns.
+- *File → Import MIDI …* turns a MIDI file into a song: tracks with instruments from the General MIDI programs, drums on the kit lanes, notes cut into reusable patterns. The song keeps one tempo and time signature (those that last longest); a pickup moves onto the bar grid and notes within 3 ticks of the grid are snapped.
 - *File → Import sample …* adds a WAV file (8-32 bit or float, up to 120 s) to the project with its root note, source and license. *File → Samples …* plays, renames and adjusts samples (root, gain, fades, trim, loop) and deletes them; settings never change the stored audio.
 
 ## Export
@@ -47,7 +47,7 @@ The speech-bubble tab of the inspector collects what you hear and want changed. 
 | Ogg Vorbis | `name.ogg` with loop points as `LOOPSTART` and `LOOPLENGTH` | sample rate, channels, quality 0–10, loop shape, metadata |
 | Stems (music) | `name.track.wav` per audible track | as WAV |
 | Adaptive music | the loop, every section as its own loop, stingers and transitions, one layer per intensity, `name.adaptive.json` and `name.godot.gd` | Ogg or WAV, folder |
-| MIDI (music) | `name.mid`: notes, tempo, time signature, key | – |
+| MIDI (music) | `name.mid`: notes, a General MIDI program per track, tempo, time signature, key (modes as a text event) | – |
 | Sonator document | `name.sonator.json` with its history | – |
 
 Loop shapes for songs: *whole song* with its ring-out, *seamless loop* (the ring-out is folded into the start so the file repeats without a gap in any engine) and *loop region* (cut exactly). *Metadata* adds `name.meta.json` with tempo, beats, loop points in samples and seconds, sections and import hints for Godot, GameMaker and RPG Maker; for a loop export its bars and times count from the loop start. Adaptive exports and metadata are written to a folder (the export folder unless you name one); the window lists the files.

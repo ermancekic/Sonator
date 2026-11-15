@@ -408,10 +408,10 @@ describe('song analysis and MIDI', () => {
     // Tempo track: 500000 µs per quarter (120 bpm), 4/4, A minor (no accidentals, minor), end of track.
     expect(bytes.slice(14, 14 + 8 + 25)).toEqual([0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 25, 0, 0xff, 0x51, 3, 0x07, 0xa1, 0x20, 0, 0xff, 0x58, 4, 4, 2, 24, 8, 0, 0xff, 0x59, 2, 0, 1, 0, 0xff, 0x2f, 0]);
     const lead = bytes.slice(47);
-    expect(lead.slice(0, 8)).toEqual([0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 28]);
-    // Name, then C4 on, off after 96 ticks, on again at once, off after 96 ticks, end.
-    expect(lead.slice(8, 8 + 28)).toEqual([0, 0xff, 0x03, 4, 0x6c, 0x65, 0x61, 0x64, 0, 0x90, 60, 100, 96, 0x80, 60, 0, 0, 0x90, 60, 100, 96, 0x80, 60, 0, 0, 0xff, 0x2f, 0]);
-    const drums = bytes.slice(47 + 8 + 28);
+    expect(lead.slice(0, 8)).toEqual([0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 31]);
+    // Name, program 80 (Lead 1, square) for chip-lead, then C4 on, off after 96 ticks, on again at once, off after 96 ticks, end.
+    expect(lead.slice(8, 8 + 31)).toEqual([0, 0xff, 0x03, 4, 0x6c, 0x65, 0x61, 0x64, 0, 0xc0, 80, 0, 0x90, 60, 100, 96, 0x80, 60, 0, 0, 0x90, 60, 100, 96, 0x80, 60, 0, 0, 0xff, 0x2f, 0]);
+    const drums = bytes.slice(47 + 8 + 31);
     expect(drums.slice(18, 21)).toEqual([0x99, 36, 100]);
   });
 });

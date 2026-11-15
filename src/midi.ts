@@ -1,6 +1,7 @@
 // Browser-safe Standard MIDI File writer (format 1: one track for tempo and metre, then one per song track) and reader.
 import { flattenTrack } from './music.js';
-import { PPQ, type MusicDocument } from './types.js';
+import { INSTRUMENTS } from './presets.js';
+import { PPQ, type MusicDocument, type Patch, type SongKey } from './types.js';
 
 const vlq = (value: number): number[] => {
   const bytes = [value & 0x7f];
@@ -14,6 +15,43 @@ const chunk = (id: string, data: number[]) => [...id].map(char => char.charCodeA
 /** Channels 0-15 without 9, which General MIDI reserves for drums. */
 const MELODIC_CHANNELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15];
 const LETTER_FIFTHS: Record<string, number> = { F: -1, C: 0, G: 1, D: 2, A: 3, E: 4, B: 5 };
+const MINOR_SCALES = ['minor', 'dorian', 'phrygian', 'locrian', 'harmonic-minor', 'melodic-minor', 'minor-pentatonic', 'blues'];
+/** A key signature only knows major and minor, so the key itself travels in a text event as well. */
+const KEY_TEXT = /^Sonator key: ([A-G][#b]?) ([a-z-]+)$/;
+/** How far the render plays a flam's grace note before the hit (FLAM_SECONDS in src/dsp/render.ts). */
+const FLAM_SECONDS = 0.025;
+/**
+ * General MIDI programs (0-based) of the built-in instruments, each inside the range the importer maps back to the same
+ * instrument. The other instruments take the program of their group.
+ */
+const GM_PROGRAMS: Record<string, number> = {
+  'e-piano': 4, bell: 14, marimba: 12, organ: 16, pluck: 24, 'fm-bass': 34, 'acid-bass': 38, 'string-pad': 50,
+  'saw-lead': 81, 'soft-lead': 73, 'chip-lead': 80, 'warm-pad': 89, 'glass-pad': 98, 'noise-sweep': 122,
+};
+const GROUP_PROGRAMS: Record<string, number> = { chip: 80, lead: 81, bass: 38, keys: 4, pad: 89, fx: 122 };
+
+/** A patch's parameters by dotted path, lists as one value, so two patches can be compared parameter by parameter. */
+function parameters(value: unknown, path = '', into = new Map<string, string>()): Map<string, string> {
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) for (const [key, inner] of Object.entries(value)) parameters(inner, `${path}.${key}`, into);
+  else into.set(path, JSON.stringify(value));
+  return into;
+}
+const PRESET_PARAMETERS = INSTRUMENTS.map(({ name, group, patch }) => ({ name, group, parameters: parameters(patch) }));
+
+/**
+ * The General MIDI program for a track's patch: that of the built-in instrument it is, or differs from in the fewest
+ * parameters (an edited or project instrument keeps the program of the preset it resembles most).
+ */
+function gmProgram(patch: Patch): number {
+  const own = parameters(patch);
+  let best = PRESET_PARAMETERS[0], fewest = Infinity;
+  for (const preset of PRESET_PARAMETERS) {
+    let differ = 0;
+    for (const [path, value] of preset.parameters) if (own.get(path) !== value) differ++;
+    if (differ < fewest) { best = preset; fewest = differ; }
+  }
+  return GM_PROGRAMS[best.name] ?? GROUP_PROGRAMS[best.group] ?? 0;
+}
 
 /**
  * The key signature of a spelt tonic in fifths (sharps positive, flats negative): each sharp on the letter adds seven,
@@ -27,26 +65,41 @@ export function keyFifths(tonic: string, minor: boolean): number {
   return fifths;
 }
 
+/** The key signature of a key: modes and the other scales take that of their parallel major or minor. */
+export function keySignature(key: SongKey): { fifths: number; minor: boolean } {
+  const minor = MINOR_SCALES.includes(key.scale);
+  return { fifths: keyFifths(key.tonic, minor), minor };
+}
+
 /**
- * The song as a MIDI file: notes, tempo, time signature and key, without the synth sounds. Muted tracks are included
- * so the file holds the whole arrangement; swing is a playback setting and is not baked in.
+ * The song as a MIDI file: notes, tempo, time signature and key, a General MIDI program per melodic track, without the
+ * synth sounds. A key other than major or minor also goes into a text event ("Sonator key: D dorian") that the
+ * importer reads back. Muted tracks are included so the file holds the whole arrangement; swing is a playback setting
+ * and is not baked in.
  */
 export function encodeMidi(doc: MusicDocument): Uint8Array {
   const microseconds = Math.round(60_000_000 / doc.bpm);
-  const minor = ['minor', 'dorian', 'phrygian', 'locrian', 'harmonic-minor', 'melodic-minor', 'minor-pentatonic', 'blues'].includes(doc.key.scale);
-  const fifths = keyFifths(doc.key.tonic, minor);
+  const { fifths, minor } = keySignature(doc.key);
   const [numerator, denominator] = doc.timeSignature;
   // MIDI clocks (24 per quarter) per metronome click: the beat, or the dotted beat of compound meters (36 in 6/8).
   const click = (numerator % 3 === 0 && numerator > 3 && denominator >= 8 ? 3 : 1) * 96 / denominator;
+  const named = doc.key.scale !== 'major' && doc.key.scale !== 'minor';
   const tracks: number[][] = [[
     0, ...meta(0x51, [(microseconds >>> 16) & 255, (microseconds >>> 8) & 255, microseconds & 255]),
     0, ...meta(0x58, [numerator, Math.log2(denominator), click, 8]),
     0, ...meta(0x59, [fifths & 255, minor ? 1 : 0]),
+    ...(named ? [0, ...meta(0x01, text(`Sonator key: ${doc.key.tonic} ${doc.key.scale}`))] : []),
     0, ...meta(0x2f, []),
   ]];
+  // The render plays a flam's grace note 25 ms early; in ticks at the song tempo that is at least one tick.
+  const grace = Math.max(1, Math.round(FLAM_SECONDS * doc.bpm / 60 * PPQ));
   let melodic = 0;
   for (const track of doc.tracks) {
-    const channel = track.kind === 'drums' ? 9 : MELODIC_CHANNELS[melodic++ % MELODIC_CHANNELS.length];
+    // Drums play on channel 10, melodic tracks on the other fifteen; from the sixteenth on they continue on the next
+    // port with the same channels, so no two melodic tracks share a channel.
+    const index = track.kind === 'drums' ? -1 : melodic++;
+    const channel = index < 0 ? 9 : MELODIC_CHANNELS[index % MELODIC_CHANNELS.length];
+    const port = index < 0 ? 0 : Math.floor(index / MELODIC_CHANNELS.length);
     const notes: { start: number; end: number; pitch: number; velocity: number }[] = [];
     for (const note of flattenTrack(doc, track)) {
       // Retriggers and flams are written out as the notes they play, so the file sounds like the render: equal hits
@@ -55,7 +108,9 @@ export function encodeMidi(doc: MusicDocument): Uint8Array {
       for (let hit = 0; hit < hits; hit++) {
         notes.push({ start: note.start + Math.round(hit * note.length / hits), end: note.start + Math.round((hit + 1) * note.length / hits), pitch: note.pitch, velocity: note.velocity });
       }
-      if (note.flam && note.start >= 4) notes.push({ start: note.start - 4, end: note.start - 1, pitch: note.pitch, velocity: Math.max(1, Math.round(note.velocity * 0.55)) });
+      // Like the render, a grace note that would start before the song starts with it; only one that would start with
+      // the hit itself is left out.
+      if (note.flam && note.start > 0) notes.push({ start: Math.max(0, note.start - grace), end: note.start, pitch: note.pitch, velocity: Math.max(1, Math.round(note.velocity * 0.55)) });
     }
     // A key sounds once per channel: a note that starts while the same pitch still sounds ends that one and keeps the
     // later end, so every note-off belongs to the note-on before it.
@@ -73,6 +128,8 @@ export function encodeMidi(doc: MusicDocument): Uint8Array {
     // At the same tick a note ends before the next one starts, so repeated notes retrigger.
     events.sort((a, b) => a.tick - b.tick || a.order - b.order || a.bytes[1] - b.bytes[1]);
     const data = [0, ...meta(0x03, text(track.name))];
+    if (port) data.push(0, ...meta(0x21, [port]));
+    if (track.kind === 'synth') data.push(0, 0xc0 | channel, gmProgram(track.patch));
     let last = 0;
     for (const event of events) { data.push(...vlq(event.tick - last), ...event.bytes); last = event.tick; }
     data.push(0, ...meta(0x2f, []));
@@ -90,7 +147,10 @@ export interface ParsedMidi {
   tempoChanges: { tick: number; bpm: number }[];
   /** The first time signature, 4/4 when the file sets none. */
   timeSignature: [number, number];
+  meterChanges: { tick: number; timeSignature: [number, number] }[];
   key: { fifths: number; minor: boolean } | null;
+  /** The key with its mode from the text event Sonator writes ("Sonator key: D dorian"); null without one. */
+  sonatorKey: SongKey | null;
   /** Only tracks with notes; a format 0 file is split into one track per channel. */
   tracks: ParsedMidiTrack[];
 }
@@ -98,9 +158,11 @@ export interface ParsedMidi {
 interface Timed<T> { tick: number; value: T }
 interface TrackEvents {
   name: string; notes: ParsedMidiNote[];
+  /** The MIDI port of the port prefix event, 0 without one: channels repeat on every port. */
+  port: number;
   /** Program changes per channel. */
   programs: Timed<number>[][];
-  tempos: Timed<number>[]; signatures: Timed<[number, number]>[]; keys: Timed<{ fifths: number; minor: boolean }>[];
+  tempos: Timed<number>[]; signatures: Timed<[number, number]>[]; keys: Timed<{ fifths: number; minor: boolean }>[]; keyTexts: Timed<SongKey>[];
 }
 
 function fail(message: string): never { throw new Error(`MIDI_FORMAT: ${message}`); }
@@ -109,7 +171,7 @@ function fail(message: string): never { throw new Error(`MIDI_FORMAT: ${message}
  * Reads a Standard MIDI File into notes per track, with tempo, time signature and key; ticks keep the file's
  * resolution (ppq). A note lasts at least one tick; one still sounding when its track ends stops at the track's last
  * event. A track's channel is the one most of its notes use, its program the first program change on that channel, in
- * the track or else anywhere in the file. SMPTE timing and damaged or truncated files are rejected.
+ * the track or else in any track on the same port. SMPTE timing and damaged or truncated files are rejected.
  */
 export function parseMidi(bytes: Uint8Array): ParsedMidi {
   const id = (offset: number) => String.fromCharCode(...bytes.subarray(offset, offset + 4));
@@ -140,23 +202,26 @@ export function parseMidi(bytes: Uint8Array): ParsedMidi {
       const counts = new Array<number>(16).fill(0);
       for (const note of notes) counts[note.channel]++;
       const channel = counts.indexOf(Math.max(...counts)); // a tie goes to the lower channel
-      const program = track.programs[channel][0] ?? earliest(read.map(other => other.programs[channel]))[0];
+      const program = track.programs[channel][0] ?? earliest(read.filter(other => other.port === track.port).map(other => other.programs[channel]))[0];
       tracks.push({ name: groups.length > 1 ? `Channel ${channel + 1}` : track.name, channel, program: program?.value ?? null, notes });
     }
   }
+  const signatures = earliest(read.map(track => track.signatures));
   return {
     format: format as 0 | 1 | 2, ppq: division, bpm: tempoChanges[0]?.bpm ?? 120, tempoChanges,
-    timeSignature: earliest(read.map(track => track.signatures))[0]?.value ?? [4, 4],
+    timeSignature: signatures[0]?.value ?? [4, 4],
+    meterChanges: signatures.map(({ tick, value }) => ({ tick, timeSignature: value })),
     key: earliest(read.map(track => track.keys))[0]?.value ?? null,
+    sonatorKey: earliest(read.map(track => track.keyTexts))[0]?.value ?? null,
     tracks,
   };
 }
 
 /** Reads one MTrk chunk. Notes of the same pitch and channel are paired first in, first out. */
 function readTrack(bytes: Uint8Array, start: number, end: number): TrackEvents {
-  const track: TrackEvents = { name: '', notes: [], programs: Array.from({ length: 16 }, () => []), tempos: [], signatures: [], keys: [] };
+  const track: TrackEvents = { name: '', notes: [], port: 0, programs: Array.from({ length: 16 }, () => []), tempos: [], signatures: [], keys: [], keyTexts: [] };
   const open = new Map<number, { start: number; velocity: number }[]>(); // by channel * 128 + pitch
-  let position = start, tick = 0, status = 0, named = false;
+  let position = start, tick = 0, status = 0, named = false, ported = false;
   const byte = () => position < end ? bytes[position++] : fail('A track is truncated.');
   const data = () => { const value = byte(); return value < 0x80 ? value : fail('A status byte stands where data belongs.'); };
   const number = () => {
@@ -177,7 +242,11 @@ function readTrack(bytes: Uint8Array, start: number, end: number): TrackEvents {
       const type = byte(), value = payload();
       if (type === 0x2f) break; // end of track
       if (type === 0x03 && !named) { track.name = metaText(value); named = true; }
-      else if (type === 0x51 && value.length >= 3) {
+      else if (type === 0x21 && value.length >= 1 && !ported) { track.port = value[0]; ported = true; }
+      else if (type === 0x01) {
+        const match = KEY_TEXT.exec(metaText(value));
+        if (match) track.keyTexts.push({ tick, value: { tonic: match[1], scale: match[2] } });
+      } else if (type === 0x51 && value.length >= 3) {
         const microseconds = (value[0] << 16) | (value[1] << 8) | value[2];
         if (microseconds > 0) track.tempos.push({ tick, value: Math.round(60_000_000_000 / microseconds) / 1000 });
       } else if (type === 0x58 && value.length >= 2 && value[0] > 0 && value[1] <= 6) track.signatures.push({ tick, value: [value[0], 2 ** value[1]] });

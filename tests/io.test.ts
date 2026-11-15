@@ -263,7 +263,7 @@ describe('MIDI import', () => {
     expect(parseMidi(twoTracks)).toEqual({
       format: 1, ppq: 480, bpm: 120,
       tempoChanges: [{ tick: 0, bpm: 120 }, { tick: 1440, bpm: 100 }],
-      timeSignature: [3, 4], key: { fifths: -3, minor: true },
+      timeSignature: [3, 4], meterChanges: [{ tick: 0, timeSignature: [3, 4] }], key: { fifths: -3, minor: true }, sonatorKey: null,
       tracks: [{ name: 'Lead', channel: 2, program: 5, notes: [note(0, 240, 60, 100, 2), note(240, 240, 64, 80, 2)] }],
     });
   });
@@ -282,7 +282,7 @@ describe('MIDI import', () => {
       ...END,
     ];
     expect(parseMidi(smf(0, 96, track))).toEqual({
-      format: 0, ppq: 96, bpm: 120, tempoChanges: [], timeSignature: [4, 4], key: null,
+      format: 0, ppq: 96, bpm: 120, tempoChanges: [], timeSignature: [4, 4], meterChanges: [], key: null, sonatorKey: null,
       tracks: [{ name: '', channel: 0, program: 1, notes: [note(0, 96, 60, 100), note(0, 96, 64, 90), note(96, 96, 67, 80), note(192, 48, 72, 50)] }],
     });
   });
@@ -321,7 +321,7 @@ describe('MIDI import', () => {
       ...END,
     ];
     expect(parseMidi(smf(0, 96, song))).toEqual({
-      format: 0, ppq: 96, bpm: 140, tempoChanges: [{ tick: 0, bpm: 140 }], timeSignature: [4, 4], key: null,
+      format: 0, ppq: 96, bpm: 140, tempoChanges: [{ tick: 0, bpm: 140 }], timeSignature: [4, 4], meterChanges: [], key: null, sonatorKey: null,
       tracks: [
         { name: 'Channel 1', channel: 0, program: 0, notes: [note(0, 96, 60, 100, 0)] },
         { name: 'Channel 2', channel: 1, program: 33, notes: [note(0, 96, 36, 110, 1)] },
