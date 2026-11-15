@@ -6,3 +6,4 @@ artifacts/
 *.log
 .env
 .qq/
+.claude/worktrees/
