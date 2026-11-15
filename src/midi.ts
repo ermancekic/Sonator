@@ -1,5 +1,6 @@
 // Browser-safe Standard MIDI File writer (format 1: one track for tempo and metre, then one per song track) and reader.
 import { flattenTrack } from './music.js';
+import { FLAM_SECONDS } from './notation.js';
 import { INSTRUMENTS } from './presets.js';
 import { PPQ, type MusicDocument, type Patch, type SongKey } from './types.js';
 
@@ -18,8 +19,6 @@ const LETTER_FIFTHS: Record<string, number> = { F: -1, C: 0, G: 1, D: 2, A: 3, E
 const MINOR_SCALES = ['minor', 'dorian', 'phrygian', 'locrian', 'harmonic-minor', 'melodic-minor', 'minor-pentatonic', 'blues'];
 /** A key signature only knows major and minor, so the key itself travels in a text event as well. */
 const KEY_TEXT = /^Sonator key: ([A-G][#b]?) ([a-z-]+)$/;
-/** How far the render plays a flam's grace note before the hit (FLAM_SECONDS in src/dsp/render.ts). */
-const FLAM_SECONDS = 0.025;
 /**
  * General MIDI programs (0-based) of the built-in instruments, each inside the range the importer maps back to the same
  * instrument. The other instruments take the program of their group.

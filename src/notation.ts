@@ -21,6 +21,8 @@ export const DRUM_VELOCITY = { x: 100, X: 127, o: 55, f: 100, r: 100 } as const;
 export const STACCATO = 0.5;
 /** Vibrato depth in semitones of a bare "v". */
 export const DEFAULT_VIBRATO = 0.3;
+/** How long before the hit a flam's grace note sounds (drum lane f), in seconds; the render and the MIDI export share it. */
+export const FLAM_SECONDS = 0.025;
 
 const fail = (code: string, message: string): never => { throw new Error(`${code}: ${message}`); };
 

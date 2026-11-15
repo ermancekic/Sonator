@@ -2,13 +2,13 @@
 // and its output does not depend on how the caller slices its process() calls.
 import { PPQ, type AudioDocument, type Automation, type Inserts, type Master, type MusicDocument, type Renderer, type SampleData, type SfxDocument } from '../types.js';
 import { automationValue, chordTimeline, flattenTrack } from '../timeline.js';
+import { FLAM_SECONDS } from '../notation.js';
 import { Compressor, Delay, Eq, Limiter, Reverb, tailSeconds } from './effects.js';
 import { dbToGain, exp, gainToDb, mixSeed } from './math.js';
 import { Channel, QUANTUM, voiceSeconds, type ChannelSettings, type NoteArticulation } from './voice.js';
 
 export const SFX_MAX_SECONDS = 10;
 const FADE_SECONDS = 0.003;
-const FLAM_SECONDS = 0.025;
 
 /** What the shared pull logic needs from a mixer. */
 interface BlockMixer {

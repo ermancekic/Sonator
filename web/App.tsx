@@ -685,7 +685,14 @@ export default function App() {
       else void loadAssets();
       void loadHistory(next.asset.id);
       const summary = t('MIDI importiert: {tracks} Spuren, {bars} Takte, {key}', { tracks: report.tracks.length, bars: report.bars, key: report.key });
-      flash(report.droppedNotes ? `${summary} · ${t('{count} Noten ausgelassen', { count: report.droppedNotes })}` : summary);
+      const notes = [
+        report.tempoChanges.length > 1 ? t('{count} Tempi, übernommen {bpm} BPM', { count: report.tempoChanges.length, bpm: report.bpm }) : '',
+        report.meterChanges.length > 1 || report.meterSubstitution ? t('Taktart {meter} übernommen', { meter: report.timeSignature.join('/') }) : '',
+        report.pickupShift ? t('Auftakt auf einen vollen Takt verschoben') : '',
+        report.quantizedNotes ? t('{count} Noten aufs Raster gerückt', { count: report.quantizedNotes }) : '',
+        report.droppedNotes ? t('{count} Noten ausgelassen', { count: report.droppedNotes }) : '',
+      ].filter(Boolean);
+      flash([summary, ...notes].join(' · '));
     } catch (e) {
       setError((e as Error).message);
     } finally {
