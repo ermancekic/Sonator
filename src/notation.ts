@@ -8,7 +8,7 @@
 //                modifiers: @velocity  ' staccato  v[depth] vibrato  ^[+-]n bend  *n retrigger  ?p chance  !n repeat
 // Drum lane      x---x---x-o-X---|x(3,8)x(3,8)              x hit, X accent, o ghost, f flam, r roll, - or . rest
 // Sequence       A A B _ | . . C C+5                         pattern id, +n/-n transposes, _ continues, . is empty
-// Progression    Am | F | C G | E7 _ _ .                     chords split a bar evenly, _ holds, . is no chord
+// Progression    Am | F | C G | E7 _ _ .                     chords on even splits or whole beats, _ holds, . no chord
 import { PPQ, type ChordSlot, type Clip, type Note } from './types.js';
 import { noteName, parseNote, type Spelling } from './theory.js';
 import { createRng, mixSeed } from './dsp/math.js';
@@ -524,10 +524,26 @@ export function formatSequence(clips: Clip[], patternBars: Map<string, number>, 
 
 const round3 = (value: number) => Math.round(value * 1000) / 1000;
 
+/** The parser splits a bar evenly when its tokens divide the beats or there is at least one per beat. */
+const evenSplit = (count: number, beats: number) => count >= beats || beats % count === 0;
+
 /**
- * Parses a chord progression into chord slots: bars split by |, the chords of a bar share it evenly (two chords in
- * 4/4 fall on beats 1 and 3), _ holds the chord before it, . is no chord, % repeats the previous bar. isChord checks
- * every symbol. Bars start at `from`.
+ * The beats (from 1) the tokens of a bar start on. An even split shares the bar equally (two in 4/4 on 1 and 3, eight
+ * on the eighths); fewer tokens than beats that do not divide them fall on whole beats, longer ones first (two in 3/4
+ * on 1 and 3, three in 4/4 on 1, 3 and 4, two in 5/4 on 1 and 4, two in 7/8 on 1 and 5).
+ */
+function tokenBeats(count: number, beats: number): number[] {
+  if (evenSplit(count, beats)) return Array.from({ length: count }, (_, position) => round3(1 + position * beats / count));
+  const base = Math.floor(beats / count), longer = beats % count;
+  const starts = [1];
+  for (let position = 1; position < count; position++) starts.push(starts[position - 1] + base + (position - 1 < longer ? 1 : 0));
+  return starts;
+}
+
+/**
+ * Parses a chord progression into chord slots: bars split by |, the chords of a bar placed by tokenBeats (two chords
+ * in 4/4 fall on beats 1 and 3, two in 3/4 on 1 and 3), _ holds the chord before it, . is no chord, % repeats the
+ * previous bar. isChord checks every symbol. Bars start at `from`.
  */
 export function parseProgression(text: string, timeSignature: [number, number], isChord: (symbol: string) => boolean, from = 1): { slots: ChordSlot[]; bars: number } {
   const beats = timeSignature[0];
@@ -541,11 +557,11 @@ export function parseProgression(text: string, timeSignature: [number, number], 
     let tokens = rawTokens.length ? rawTokens : ['_'];
     if (tokens.length === 1 && tokens[0] === '%') tokens = previous;
     if (tokens.length > beats * 4) fail('NOTATION_CHORD', `bar ${bar} has ${tokens.length} chords; at most ${beats * 4} fit a ${timeSignature.join('/')} bar.`);
+    const starts = tokenBeats(tokens.length, beats);
     tokens.forEach((token, position) => {
       if (token === '_') return;
-      const beat = round3(1 + position * beats / tokens.length);
       if (token !== '.' && !isChord(token)) fail('NOTATION_CHORD', `bar ${bar}: "${token}" is not a chord symbol or a Roman numeral of the key. Write for example Am, F#m7b5, C/E, Bbmaj7, or i, VI, V7, bVII.`);
-      slots.push({ bar, beat, symbol: token });
+      slots.push({ bar, beat: starts[position], symbol: token });
     });
     previous = tokens;
   });
@@ -554,7 +570,8 @@ export function parseProgression(text: string, timeSignature: [number, number], 
 
 /**
  * Writes chord slots back as a progression over `bars` bars: each bar on the coarsest even split that holds its chords,
- * up to the four tokens per beat parseProgression accepts (a chord on beat 5 of 7/8 needs seven tokens).
+ * up to the four tokens per beat parseProgression accepts. Only splits the parser reads evenly qualify, so text comes
+ * back in that form: two chords in 3/4 on beats 1 and 3 as "C _ G", a chord on beat 5 of 7/8 with seven tokens.
  */
 export function formatProgression(slots: ChordSlot[], timeSignature: [number, number], bars: number): string {
   const beats = timeSignature[0], most = beats * 4;
@@ -563,7 +580,7 @@ export function formatProgression(slots: ChordSlot[], timeSignature: [number, nu
     const inBar = slots.filter(slot => slot.bar === bar);
     if (!inBar.length) { parts.push('_'); continue; }
     // Parsed beats are rounded to three decimals, so allow that much slack on each position.
-    const fits = (count: number) => inBar.every(slot => {
+    const fits = (count: number) => evenSplit(count, beats) && inBar.every(slot => {
       const position = (slot.beat - 1) * count / beats;
       return Math.abs(position - Math.round(position)) <= 0.0005 * count / beats + 1e-9;
     });

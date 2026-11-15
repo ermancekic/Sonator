@@ -107,7 +107,8 @@ describe('sound-effect generators', () => {
       expect(confirm.sfx!.noisiness, `confirm ${seed}`).toBeLessThan(0.2);
       expect(cancel.sfx!.pitch.endHz! / cancel.sfx!.pitch.startHz!, `cancel ${seed}`).toBeLessThan(1.02);
       expect(cancel.spectrum.centroidHz, `cancel ${seed}`).toBeLessThan(confirm.spectrum.centroidHz);
-      expect(generate('footstep', seed).report.sfx!.noisiness, `footstep ${seed}`).toBeGreaterThan(0.2);
+      // The thud under the scuff is a low tone (65-100 Hz), and the pitch reading hears it, so a step is noise and tone.
+      expect(generate('footstep', seed).report.sfx!.noisiness, `footstep ${seed}`).toBeGreaterThan(0.15);
       expect(generate('whoosh', seed).report.sfx!.noisiness, `whoosh ${seed}`).toBeGreaterThan(0.4);
       // A creature is a voice (rough for a growl, but tonal), and its pitch macro rises, then falls below the peak.
       const creature = generate('creature', seed);

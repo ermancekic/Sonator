@@ -1,12 +1,13 @@
 // Browser-safe. The song timeline: the chord track as tick ranges, every note where and how it sounds, and automation
 // values. A leaf module (types and theory only), so the renderer can use it without importing the engine.
 import { PPQ, type Automation, type ChordSlot, type MusicDocument, type Note, type Pattern, type Track } from './types.js';
-import { followPitch, parseChord, tonicChord, type ParsedChord } from './theory.js';
+import { followPitch, followShifts, parseChord, tonicChord, type ParsedChord } from './theory.js';
 
 export const ticksPerBar = (doc: Pick<MusicDocument, 'timeSignature'>) => PPQ * 4 * doc.timeSignature[0] / doc.timeSignature[1];
 export const beatTicks = (doc: Pick<MusicDocument, 'timeSignature'>) => PPQ * 4 / doc.timeSignature[1];
 
-export type TimelineDoc = Pick<MusicDocument, 'timeSignature' | 'bars' | 'key' | 'chords'>;
+/** plan is optional: its roles name the bass track, which plays the slash notes of slash chords. */
+export type TimelineDoc = Pick<MusicDocument, 'timeSignature' | 'bars' | 'key' | 'chords' | 'plan'>;
 /** One chord of the chord track as a tick range; chord is null for "no chord". */
 export interface ChordSpan { start: number; end: number; bar: number; beat: number; symbol: string; chord: ParsedChord | null }
 
@@ -24,14 +25,38 @@ export function chordTimeline(doc: TimelineDoc): ChordSpan[] {
   }).filter(span => span.end > span.start);
 }
 
-/** The chord sounding at a tick, or null before the first chord. */
-export function chordAt(spans: ChordSpan[], tick: number): ChordSpan | null {
-  let low = 0, high = spans.length - 1, found: ChordSpan | null = null;
+/** The index of the span sounding at a tick, or -1 before the first chord and after the end. */
+function spanIndex(spans: ChordSpan[], tick: number): number {
+  let low = 0, high = spans.length - 1, found = -1;
   while (low <= high) {
     const mid = (low + high) >> 1;
-    if (spans[mid].start <= tick) { found = spans[mid]; low = mid + 1; } else high = mid - 1;
+    if (spans[mid].start <= tick) { found = mid; low = mid + 1; } else high = mid - 1;
   }
-  return found && tick < found.end ? found : null;
+  return found >= 0 && tick < spans[found].end ? found : -1;
+}
+
+/** The chord sounding at a tick, or null before the first chord. */
+export function chordAt(spans: ChordSpan[], tick: number): ChordSpan | null {
+  const index = spanIndex(spans, tick);
+  return index >= 0 ? spans[index] : null;
+}
+
+/** How early a note may start before a chord change and still belong to the new chord: an eighth note. */
+const PUSH_TICKS = PPQ / 2;
+
+/**
+ * The index of the span a following note plays against: the chord at its start, or the next chord when the note is
+ * pushed. A pushed note starts at most an eighth before the change and sounds at least as long after it as before, so
+ * an anticipation tied over the bar line takes the new chord, while a note that only rings a few ticks over the line
+ * (played timing, a long gate) keeps its own. A note struck together with its chord is never pushed, however short
+ * that chord.
+ */
+function followedSpan(spans: ChordSpan[], start: number, length: number): number {
+  const index = spanIndex(spans, start);
+  const next = index >= 0 ? index + 1 : spans.length && start < spans[0].start ? 0 : -1;
+  if (next < 0 || next >= spans.length || !spans[next].chord || (index >= 0 && spans[index].start === start)) return index;
+  const change = spans[next].start;
+  return change - start <= PUSH_TICKS && start + length - change >= change - start ? next : index;
 }
 
 /** The chord a following pattern is written against: its chordRef, or the tonic chord of the key. */
@@ -42,11 +67,15 @@ export interface TimelineNote extends Note { bar: number; patternId: string }
 
 /**
  * Every note of a track at its absolute tick on the song timeline, in playing order, as it sounds: clip transpositions
- * applied and following patterns moved onto the chord sounding at each note's start. bar is 1-based.
+ * applied and following patterns moved onto the chord sounding at each note's start, or onto the next chord for a
+ * pushed note. The root shift keeps its register from chord to chord (followShifts), and the track the plan names as
+ * bass plays the slash note of slash chords where its pattern plays the root. bar is 1-based.
  */
 export function flattenTrack(doc: TimelineDoc, track: Track, spans: ChordSpan[] = chordTimeline(doc)): TimelineNote[] {
   const barTicks = ticksPerBar(doc);
   const patterns = new Map(track.patterns.map(pattern => [pattern.id, pattern]));
+  const bass = !!doc.plan?.roles.some(role => role.trackId === track.id && role.role === 'bass');
+  const shiftsOf = new Map<string, (number | null)[]>();
   const notes: TimelineNote[] = [];
   for (const clip of track.clips) {
     const pattern = patterns.get(clip.patternId);
@@ -54,16 +83,20 @@ export function flattenTrack(doc: TimelineDoc, track: Track, spans: ChordSpan[] 
     const offset = (clip.bar - 1) * barTicks, window = pattern.bars * barTicks;
     const follow = track.kind === 'synth' && pattern.follow && spans.length ? pattern.follow : null;
     const reference = follow ? referenceChord(doc, pattern) : null;
-    const shift = track.kind === 'synth' ? clip.transpose ?? 0 : 0;
+    // The shifts chain along the whole chord track, whatever bars the clip covers, so they are worked out once per pattern.
+    let shifts = shiftsOf.get(pattern.id);
+    if (reference && !shifts) shiftsOf.set(pattern.id, shifts = followShifts(reference, spans.map(span => span.chord)));
+    const transpose = track.kind === 'synth' ? clip.transpose ?? 0 : 0;
     for (const note of pattern.notes) {
       if (note.start >= window) continue;
       const start = offset + note.start;
       let pitch = note.pitch;
-      if (follow && reference) {
-        const span = chordAt(spans, start);
-        if (span?.chord) pitch = followPitch(pitch, reference, span.chord, follow, doc.key);
+      if (follow && reference && shifts) {
+        const index = followedSpan(spans, start, note.length);
+        const chord = index >= 0 ? spans[index].chord : null;
+        if (chord) pitch = followPitch(pitch, reference, chord, follow, doc.key, { shift: shifts[index] ?? undefined, bass });
       }
-      pitch += shift;
+      pitch += transpose;
       // A note pushed out of the MIDI range by a chord or a transposition cannot sound.
       if (pitch < 0 || pitch > 127) continue;
       notes.push({ ...note, pitch, start, bar: Math.floor(start / barTicks) + 1, patternId: pattern.id });

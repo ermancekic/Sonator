@@ -16,6 +16,11 @@ export interface ScoreRow {
   tracks: Record<string, string | Record<string, string>>;
   /** Notes between the grid steps (strums, played timing), which the notation cannot show: name@beat per track. */
   offGrid?: Record<string, string>;
+  /**
+   * First row only: per track, the notes that started before the excerpt and still sound at its first bar line. The
+   * notation shows them from there, but they are not struck again.
+   */
+  held?: Record<string, string>;
 }
 export interface ScoreText {
   bars: { from: number; to: number };
@@ -54,11 +59,15 @@ export function readScore(doc: MusicDocument, range: { from?: number; to?: numbe
   };
   for (const track of doc.tracks) {
     if (track.muted) continue;
-    // A synth note held from before the excerpt still sounds in it, so it opens the excerpt from its first bar line.
-    const notes = flattenTrack(doc, track, spans)
-      .filter(note => note.start < to * barTicks && (note.start >= offset || (track.kind === 'synth' && note.start + note.length > offset)))
+    // A synth note held from before the excerpt still sounds in it, so it opens the excerpt from its first bar line;
+    // the first row names it as held, so it does not read as a new attack.
+    const timeline = flattenTrack(doc, track, spans).filter(note => note.start < to * barTicks);
+    const held = track.kind === 'synth' ? timeline.filter(note => note.start < offset && note.start + note.length > offset) : [];
+    const notes = timeline
+      .filter(note => note.start >= offset || held.includes(note))
       .map(({ bar: _bar, patternId: _pattern, ...note }) => note.start >= offset ? { ...note, start: note.start - offset } : { ...note, start: 0, length: note.start + note.length - offset });
     if (!notes.length) continue;
+    if (held.length) rows[0].held = { ...rows[0].held, [track.id]: [...new Set(held.map(note => note.pitch))].sort((a, b) => a - b).map(pitch => noteName(pitch, spelling)).join(' ') };
     if (track.kind === 'drums') {
       const laneOf = new Map(track.kit.lanes.map(lane => [lane.midi, lane.id]));
       const written = formatDrums(notes, laneOf, { bars: count, timeSignature: doc.timeSignature });

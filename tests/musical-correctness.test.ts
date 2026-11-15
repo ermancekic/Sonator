@@ -1,13 +1,16 @@
 // Regression tests for the music theory the analysis and the notation rely on: spelling in the key, Roman numerals,
-// degrees, chord symbols, progressions, MIDI key signatures and overlapping notes, held notes in read_score.
+// degrees, chord symbols, progressions, following the chord track, MIDI key signatures and overlapping notes, held
+// notes in read_score.
 import { describe, expect, it } from 'vitest';
+import { createRng } from '../src/dsp/math.js';
 import { applyOperations, createDocument, fullScope } from '../src/engine.js';
 import { encodeMidi, keyFifths, parseMidi } from '../src/midi.js';
 import { formatProgression, parseProgression } from '../src/notation.js';
 import { swungTick } from '../src/dsp/render.js';
 import { readScore } from '../src/score-text.js';
-import { degreePitch, keySpelling, nameChord, noteName, parseChord, romanNumeral, tonicChord, voiceChord } from '../src/theory.js';
-import type { MusicDocument, Operation, SongKey } from '../src/types.js';
+import { flattenTrack } from '../src/timeline.js';
+import { degreePitch, followShifts, keySpelling, nameChord, noteName, parseChord, romanNumeral, tonicChord, voiceChord } from '../src/theory.js';
+import type { FollowMode, MusicDocument, Operation, PlanRole, SongKey } from '../src/types.js';
 
 const key = (tonic: string, scale: string): SongKey => ({ tonic, scale } as SongKey);
 const weights = (...classes: number[]) => Array.from({ length: 12 }, (_, pc) => classes.includes(pc) ? 1 : 0);
@@ -83,11 +86,99 @@ describe('degrees', () => {
 });
 
 describe('progressions', () => {
+  const anything = () => true;
   it('writes back what it reads in odd meters', () => {
     for (const [text, meter] of [['C _ _ _ G _ _', [7, 8]], ['C _ _ G _', [5, 4]], ['C _ G', [3, 4]], ['Am _ _ _ _ _ F', [7, 4]]] as const) {
-      const { slots } = parseProgression(text, [...meter], () => true);
+      const { slots } = parseProgression(text, [...meter], anything);
       expect(formatProgression(slots, [...meter], 1)).toBe(text);
     }
+  });
+  it('puts fewer chords than beats on whole beats, longer ones first, unless they divide the bar', () => {
+    const beats = (text: string, meter: [number, number]) => parseProgression(text, meter, anything).slots.map(slot => slot.beat);
+    expect(beats('C G', [3, 4])).toEqual([1, 3]);
+    expect(beats('C G Am', [4, 4])).toEqual([1, 3, 4]);
+    expect(beats('C G', [5, 4])).toEqual([1, 4]);
+    expect(beats('C G', [7, 8])).toEqual([1, 5]);
+    expect(beats('C G Am', [7, 8])).toEqual([1, 4, 6]);
+    // Even splits stay as they were.
+    expect(beats('C G', [4, 4])).toEqual([1, 3]);
+    expect(beats('C G', [6, 8])).toEqual([1, 4]);
+    expect(beats('C D E F G A B C', [4, 4])).toEqual([1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5]);
+    // Written back in the even form, one token per beat.
+    const canonical = (text: string, meter: [number, number]) => formatProgression(parseProgression(text, meter, anything).slots, meter, 1);
+    expect(canonical('C G', [3, 4])).toBe('C _ G');
+    expect(canonical('C G Am', [4, 4])).toBe('C _ G Am');
+    expect(canonical('C G', [4, 4])).toBe('C G');
+  });
+  it('reads back every progression it writes', () => {
+    const random = createRng(11);
+    for (const meter of [[2, 4], [3, 4], [4, 4], [5, 4], [6, 8], [7, 8], [9, 8], [12, 8], [7, 4], [2, 2]] as [number, number][]) {
+      for (let trial = 0; trial < 100; trial++) {
+        const count = 1 + Math.floor(random() * meter[0] * 4);
+        const text = Array.from({ length: count }, (_, index) => (index === 0 || random() < 0.4 ? ['C', 'G', 'Am', '.'][Math.floor(random() * 4)] : '_')).join(' ');
+        const first = parseProgression(text, meter, anything).slots;
+        const written = formatProgression(first, meter, 1);
+        expect(parseProgression(written, meter, anything).slots, `${meter.join('/')}: "${text}" -> "${written}"`).toEqual(first);
+      }
+    }
+  });
+});
+
+describe('following the chord track', () => {
+  const cMajor = key('C', 'major');
+  /** A song in C major whose bass and keys play the same following figure, a one-bar pattern under every bar or one longer pattern. */
+  const song = (progression: string, lines: string[], options: { follow?: FollowMode; roles?: PlanRole[] } = {}) => {
+    const bars = progression.split('|').length, patternBars = lines[0].split('|').length;
+    const sequence = patternBars > 1 ? ['B', ...Array(patternBars - 1).fill('_')].join(' ') : Array(bars).fill('B').join(' ');
+    const operations: Operation[] = [{ op: 'set_chords', progression }, ...(options.roles ? [{ op: 'set_plan', roles: options.roles } as Operation] : [])];
+    for (const trackId of ['bass', 'keys']) operations.push(
+      { op: 'add_pattern', trackId, id: 'B', bars: patternBars, follow: options.follow ?? 'chord' },
+      { op: 'write_notes', trackId, patternId: 'B', lines },
+      { op: 'arrange', trackId, sequence },
+    );
+    return applyOperations(createDocument({ kind: 'music', bpm: 120, key: cMajor, bars, tracks: [{ id: 'bass', preset: 'sub-bass' }, { id: 'keys', preset: 'e-piano' }] }), operations, fullScope(), {}).document as MusicDocument;
+  };
+  const played = (doc: MusicDocument, trackId = 'bass') => flattenTrack(doc, doc.tracks.find(track => track.id === trackId)!).map(note => noteName(note.pitch));
+  const chords = (...symbols: string[]) => symbols.map(symbol => parseChord(symbol));
+
+  it('keeps the register from chord to chord, within a fifth of the reference root', () => {
+    const tonic = tonicChord(cMajor);
+    expect(followShifts(tonic, chords('C', 'F', 'G', 'C'))).toEqual([0, 5, 7, 0]);
+    expect(followShifts(tonic, chords('C', 'G', 'Am', 'F'))).toEqual([0, -5, -3, -7]);
+    // The first chord, and the first after no chord, move the nearer way.
+    expect(followShifts(tonic, chords('G', 'C'))).toEqual([-5, 0]);
+    expect(followShifts(tonic, chords('C', 'F', '.', 'G'))).toEqual([0, 5, null, -5]);
+    for (const follow of ['chord', 'scale', 'root'] as const) {
+      expect(played(song('C | F | G | C', ['C2:16'], { follow })), follow).toEqual(['C2', 'F2', 'G2', 'C2']);
+      expect(played(song('C | G | Am | F', ['C2:16'], { follow })), follow).toEqual(['C2', 'G1', 'A1', 'F1']);
+    }
+  });
+  it('plays the slash note on the track the plan names as bass, where its pattern plays the root', () => {
+    const roles: PlanRole[] = [{ trackId: 'bass', role: 'bass' }, { trackId: 'keys', role: 'harmony' }];
+    const doc = song('C | G/B | Am | C/G', ['C2:16'], { roles });
+    expect(played(doc)).toEqual(['C2', 'B1', 'A1', 'G1']);
+    expect(played(doc, 'keys')).toEqual(['C2', 'G1', 'A1', 'C2']);
+    expect(played(song('C | G/B | Am | C/G', ['C2:16']))).toEqual(['C2', 'G1', 'A1', 'C2']);
+    // The octave nearest the root, a tie downward; the other chord tones stay.
+    expect(played(song('C | C/F#', ['C2:16'], { roles }))).toEqual(['C2', 'F#1']);
+    expect(played(song('C | C/E', ['C2:4 G2:4 C3:8'], { roles }))).toEqual(['C2', 'G2', 'C3', 'E2', 'G2', 'E3']);
+  });
+  it('plays a note pushed ahead of a chord change with the new chord', () => {
+    // An eighth or a sixteenth before the bar line, held into the next bar: an anticipation of F.
+    expect(played(song('C | F', ['C2:14 C2:2 | _:16']))).toEqual(['C2', 'F2']);
+    expect(played(song('C | F', ['C2:15 C2:1 | _:4 r:12']))).toEqual(['C2', 'F2']);
+    // A note that ends on the bar line, or starts more than an eighth before it, keeps its chord.
+    expect(played(song('C | F', ['C2:14 C2:2 | C2:16']))).toEqual(['C2', 'C2', 'F2']);
+    expect(played(song('C | F', ['C2:13 C2:3 | r:1 C2:15']))).toEqual(['C2', 'C2', 'F2']);
+    // A note struck with its own chord stays with it, even when that chord lasts only an eighth.
+    expect(played(song('C F C F C F C F', ['C2:4 r:12']))).toEqual(['C2']);
+    // Played timing: a downbeat three ticks early is pushed; an eighth three ticks late that rings over the line is not.
+    const timed = (start: number, length: number) => {
+      const doc = song('C | F', ['r:16 | r:16']);
+      return played(applyOperations(doc, [{ op: 'edit_notes', trackId: 'bass', patternId: 'B', add: [{ start, length, pitch: 36, velocity: 100 }] }], fullScope(), {}).document as MusicDocument);
+    };
+    expect(timed(381, 96)).toEqual(['F2']);
+    expect(timed(339, 48)).toEqual(['C2']);
   });
 });
 
@@ -122,11 +213,18 @@ describe('swing and metre', () => {
 });
 
 describe('read_score', () => {
-  it('shows a note held from before the excerpt', () => {
-    const doc = applyOperations(createDocument({ kind: 'music', bpm: 120, key: { tonic: 'C', scale: 'major' }, bars: 3, tracks: [{ id: 'pad', preset: 'warm-pad' }] }), [
+  it('shows a note held from before the excerpt and marks it as held', () => {
+    const doc = applyOperations(createDocument({ kind: 'music', bpm: 120, key: { tonic: 'C', scale: 'major' }, bars: 3, tracks: [{ id: 'pad', preset: 'warm-pad' }, { id: 'lead', preset: 'soft-lead' }] }), [
       { op: 'add_pattern', trackId: 'pad', id: 'A', bars: 3 }, { op: 'write_notes', trackId: 'pad', patternId: 'A', lines: ['[C4 E4 G4]:16 | _:16 | _:16'] },
       { op: 'arrange', trackId: 'pad', sequence: 'A _ _', from: 1 },
+      { op: 'add_pattern', trackId: 'lead', id: 'M', bars: 3 }, { op: 'write_notes', trackId: 'lead', patternId: 'M', lines: ['r:12 C5:4 | _:4 D5:12 | E5:16'] },
+      { op: 'arrange', trackId: 'lead', sequence: 'M _ _', from: 1 },
     ] as Operation[], fullScope(), {}).document as MusicDocument;
-    expect(JSON.stringify(readScore(doc, { from: 2, to: 3 }))).toContain('C4');
+    const score = readScore(doc, { from: 2, to: 3 });
+    expect(score.rows[0].tracks).toMatchObject({ pad: '[C4 E4 G4]:16', lead: 'C5:4 D5:12' });
+    // The pad chord and the lead's C5 sound on from bar 1; D5 is the only new attack of bar 2.
+    expect(score.rows[0].held).toEqual({ pad: 'C4 E4 G4', lead: 'C5' });
+    expect(score.rows[1].held).toBeUndefined();
+    expect(readScore(doc, { from: 1, to: 2 }).rows[0].held).toBeUndefined();
   });
 });

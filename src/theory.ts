@@ -560,23 +560,52 @@ export function scaleStep(pitch: number, stepCount: number, key: SongKey): numbe
 }
 
 /**
- * Where a note of a pattern written against chord `from` sounds under chord `to`. root: in parallel by the root
- * interval (the nearer way round); scale: by as many scale steps as the roots move; chord: chord tones become the same
- * chord tones of `to` (a third stays a third) and other notes keep their scale-step distance to the chord tone below.
+ * How far the root of a pattern written against chord `from` moves under chord `to`, in semitones. Alone it is the
+ * nearer way round (at most six semitones). Given the shift under the chord before, it is the candidate an octave
+ * apart that lies closest to that one, as long as it stays within a fifth of the reference root: the line keeps its
+ * register from chord to chord, so a bass written on C2 plays I-IV-V-I as C2 F2 G2 C2 and C-G-Am-F as C2 G1 A1 F1.
  */
-export function followPitch(pitch: number, from: ParsedChord, to: ParsedChord, mode: 'chord' | 'scale' | 'root', key: SongKey): number {
-  const shift = ((to.root - from.root + 6) % 12 + 12) % 12 - 6;
+export function followShift(from: ParsedChord, to: ParsedChord, previous: number | null = null): number {
+  const near = ((to.root - from.root + 6) % 12 + 12) % 12 - 6;
+  if (previous === null) return near;
+  let best = near;
+  for (const candidate of [near + 12, near - 12]) if (Math.abs(candidate) <= 7 && Math.abs(candidate - previous) < Math.abs(best - previous)) best = candidate;
+  return best;
+}
+
+/**
+ * The root shift under every chord of a chord track (null for no chord), chained by followShift: the first chord and
+ * the first after a stretch with no chord move the nearer way, every other one stays close to the chord before.
+ */
+export function followShifts(reference: ParsedChord, chords: readonly (ParsedChord | null)[]): (number | null)[] {
+  let previous: number | null = null;
+  return chords.map(chord => (previous = chord ? followShift(reference, chord, previous) : null));
+}
+
+/**
+ * Where a note of a pattern written against chord `from` sounds under chord `to`. root: in parallel by the root
+ * shift; scale: by the scale steps that move the root by that shift; chord: chord tones become the same chord tones of
+ * `to` (a third stays a third) and other notes keep their scale-step distance to the chord tone below. shift is the
+ * root shift (followShift, by default the nearer way). bass: the part is the song's bass line, which plays the slash
+ * note of a slash chord (C/E) where the figure plays the root, in the octave nearest that root (ties go down).
+ */
+export function followPitch(pitch: number, from: ParsedChord, to: ParsedChord, mode: 'chord' | 'scale' | 'root', key: SongKey, options: { shift?: number; bass?: boolean } = {}): number {
+  const moved = movePitch(pitch, from, to, mode, key, options.shift ?? followShift(from, to));
+  if (!options.bass || to.bass === to.root || ((moved % 12) + 12) % 12 !== to.root) return moved;
+  const below = moved - ((moved - to.bass) % 12 + 12) % 12;
+  return moved - below <= below + 12 - moved ? below : below + 12;
+}
+
+function movePitch(pitch: number, from: ParsedChord, to: ParsedChord, mode: 'chord' | 'scale' | 'root', key: SongKey, shift: number): number {
   if (mode === 'root') return pitch + shift;
   if (mode === 'scale') {
     const tonic = pitchClass(key.tonic) ?? 0;
-    const steps = (SCALES[key.scale] ?? SCALES.major).map(step => (tonic + step) % 12);
+    const offsets = SCALES[key.scale] ?? SCALES.major;
+    const steps = offsets.map(step => (tonic + step) % 12);
     const a = steps.indexOf(from.root), b = steps.indexOf(to.root);
     if (a < 0 || b < 0) return pitch + shift;
-    let stepCount = b - a;
-    // The nearer direction, like the root shift.
-    if (stepCount > steps.length / 2) stepCount -= steps.length;
-    if (stepCount < -steps.length / 2) stepCount += steps.length;
-    return scaleStep(pitch, stepCount, key);
+    // The steps that move the root by the shift: a whole scale of steps is an octave.
+    return scaleStep(pitch, b - a + steps.length * Math.round((shift - (offsets[b] - offsets[a])) / 12), key);
   }
   const interval = ((pitch - from.root) % 12 + 12) % 12;
   const rootPitch = pitch - interval;

@@ -240,6 +240,36 @@ describe('analysis', () => {
     expect(report.sfx!.decayMs).toBeGreaterThan(60);
     expect(report.sfx!.decayMs).toBeLessThan(160);
   });
+  describe('pitch readings', () => {
+    const cents = (hz: number | null, reference: number) => (hz === null ? NaN : 1200 * Math.log2(hz / reference));
+    const contour = (wave: 'sine' | 'triangle' | 'saw' | 'square', pitch: number, length: number, rate = RATE) => {
+      const audio = render(testSound([testLayer({ osc1: { wave, level: 1 } }, { pitch, length })]), rate);
+      return analyzeAudio(audio.left, audio.right, rate, { kind: 'sfx' }).sfx!.pitch.contourHz;
+    };
+    const within = (readings: (number | null)[], pitch: number, limit: number, what: string) => {
+      for (const hz of readings) expect(Math.abs(cents(hz, midiToHz(pitch))), `${what}: ${readings.join(' ')}`).toBeLessThan(limit);
+    };
+    it('reads steady tones from C2 to C8 within 2 cents', () => {
+      for (const wave of ['sine', 'triangle', 'saw', 'square'] as const) {
+        for (let pitch = 36; pitch <= 108; pitch += 4) within(contour(wave, pitch, 1), pitch, 2, `${wave} ${pitch}`);
+      }
+      for (const pitch of [36, 72, 108]) within(contour('saw', pitch, 1, 48000), pitch, 2, `saw ${pitch} at 48 kHz`);
+    });
+    it('keeps fractions of a hertz, reads down to 30 Hz and reads high saws in their octave', () => {
+      // Whole hertz would read C2 11 cents flat.
+      expect(contour('saw', 36, 0.5)[0]).toBeCloseTo(65.41, 2);
+      for (const pitch of [23, 24, 28]) within(contour('saw', pitch, 0.5), pitch, 2, `saw ${pitch}`);
+      // The second period of A7 and C8 falls closer to a whole sample than the first; they used to read an octave low.
+      for (const pitch of [105, 108]) within(contour('saw', pitch, 0.5), pitch, 2, `saw ${pitch}`);
+    });
+    it('gives short low effects a pitch reading', () => {
+      // Each window of a 0.1 s sound spans most of it, attack and release included, which bends a pure tone a little.
+      for (const pitch of [36, 43, 48]) {
+        within(contour('saw', pitch, 0.1), pitch, 2, `saw ${pitch}`);
+        within(contour('sine', pitch, 0.1), pitch, 10, `sine ${pitch}`);
+      }
+    });
+  });
   it('reads -23 LUFS for the reference tone of ITU-R BS.1770', () => {
     const tone = sine(997, 3, 10 ** (-23 / 20));
     expect(integratedLoudness(tone, tone, RATE)).toBeCloseTo(-23, 0);

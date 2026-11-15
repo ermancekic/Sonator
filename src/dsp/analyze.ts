@@ -1,7 +1,7 @@
 // Browser-safe analysis of rendered audio. This is what lets an agent that cannot hear judge a sound: every number
 // is measured on the real render, never derived from the document.
 import type { AnalysisReport, AssetKind, Issue } from '../types.js';
-import { powerSpectrum } from './fft.js';
+import { fft, powerSpectrum } from './fft.js';
 import { gainToDb, powerToDb, round, tan } from './math.js';
 
 const FRAME = 2048;
@@ -59,44 +59,100 @@ export function integratedLoudness(left: Float32Array, right: Float32Array, samp
   return loudness((gated.length ? gated : absolute).reduce((sum, power) => sum + power, 0) / (gated.length || absolute.length));
 }
 
+/** Fundamentals a pitch reading finds: from about B0, the lowest bass note, to 6 kHz. */
+const PITCH_LOW_HZ = 30, PITCH_HIGH_HZ = 6000;
+/** Lobes of the Lanczos kernel that interpolates the correlation between whole lags. */
+const LOBES = 8;
+const lanczos = (x: number) => x === 0 ? 1 : x <= -LOBES || x >= LOBES ? 0 : LOBES * Math.sin(Math.PI * x) * Math.sin(Math.PI * x / LOBES) / (Math.PI * Math.PI * x * x);
+/** Samples a pitch reading needs to find the lowest fundamental: two of its periods, whatever the length of the sound. */
+export const pitchWindow = (sampleRate: number) => 2 * Math.ceil(sampleRate / PITCH_LOW_HZ) + 2 * LOBES;
+
+/**
+ * The highest point of the correlation within a lag of a whole-lag peak, by band-limited interpolation. A high tone's
+ * period falls between samples, where the sampled correlation of a bright wave dips well below the real peak.
+ */
+function refinePeak(correlation: Float64Array, lag: number): { lag: number; value: number } {
+  const at = (x: number) => {
+    const base = Math.floor(x);
+    let sum = 0, gain = 0;
+    for (let k = Math.max(0, base - LOBES + 1); k <= Math.min(correlation.length - 1, base + LOBES); k++) {
+      const weight = lanczos(x - k);
+      sum += correlation[k] * weight; gain += weight;
+    }
+    // The kernel's gain ripples slightly between samples; on the broad peak of a low tone that ripple alone would move
+    // the maximum by a few cents.
+    return sum / gain;
+  };
+  // Golden-section search: the interpolated peak is smooth and has one maximum within a lag of the sampled one.
+  const ratio = (Math.sqrt(5) - 1) / 2;
+  let low = lag - 1, high = lag + 1, x1 = high - ratio * 2, x2 = low + ratio * 2, f1 = at(x1), f2 = at(x2);
+  while (high - low > 1e-5) {
+    if (f1 < f2) { low = x1; x1 = x2; f1 = f2; x2 = low + ratio * (high - low); f2 = at(x2); }
+    else { high = x2; x2 = x1; f2 = f1; x1 = high - ratio * (high - low); f1 = at(x1); }
+  }
+  const x = (low + high) / 2;
+  return { lag: x, value: at(x) };
+}
+
 /**
  * How periodic a slice is, by normalised autocorrelation. clarity runs from 0 (noise) to 1 (a steady tone); hz is the
- * fundamental when clarity is high enough to trust it. null when the slice is too short or too quiet to say.
+ * fundamental when clarity is high enough to trust it, within 0.2 cents for a steady tone from C2 to C8.
+ * A slice finds fundamentals whose period fits twice into it, down to 30 Hz. null when the slice is too short or too
+ * quiet to say.
  */
 export function periodicity(signal: Float32Array, start: number, length: number, sampleRate: number): { hz: number | null; clarity: number } | null {
-  const size = Math.min(2048, length, signal.length - start);
+  const size = Math.min(length, signal.length - start, 8192);
   if (size < 128) return null;
   let mean = 0;
   for (let i = 0; i < size; i++) mean += signal[start + i];
   mean /= size;
-  let energy = 0;
-  for (let i = 0; i < size; i++) { const v = signal[start + i] - mean; energy += v * v; }
-  if (energy / size < 1e-6) return null;
-  const minLag = Math.max(2, Math.floor(sampleRate / 6000));
-  const maxLag = Math.min(Math.floor(size / 2), Math.ceil(sampleRate / 45));
-  const correlation = new Float64Array(maxLag + 2);
-  for (let lag = minLag - 1; lag <= maxLag + 1; lag++) {
-    let cross = 0, a = 0, b = 0;
-    for (let i = 0; i + lag < size; i++) {
-      const x = signal[start + i] - mean, y = signal[start + i + lag] - mean;
-      cross += x * y; a += x * x; b += y * y;
-    }
-    correlation[lag] = a > 0 && b > 0 ? cross / Math.sqrt(a * b) : 0;
+  // The slice zero-padded to twice its length, so the transform gives the linear (not circular) autocorrelation, and
+  // its running energy for the normalisation of every lag.
+  let fftSize = 1;
+  while (fftSize < 2 * size) fftSize <<= 1;
+  const re = new Float64Array(fftSize), im = new Float64Array(fftSize), energy = new Float64Array(size + 1);
+  for (let i = 0; i < size; i++) { const v = signal[start + i] - mean; re[i] = v; energy[i + 1] = energy[i] + v * v; }
+  if (energy[size] / size < 1e-6) return null;
+  // All lags at once: the power spectrum transformed back. It is real and even, so the forward transform inverts it up
+  // to the factor fftSize.
+  fft(re, im);
+  for (let k = 0; k < fftSize; k++) { re[k] = re[k] * re[k] + im[k] * im[k]; im[k] = 0; }
+  fft(re, im);
+  const minLag = Math.max(2, Math.floor(sampleRate / PITCH_HIGH_HZ));
+  const maxLag = Math.min(Math.floor(size / 2), Math.ceil(sampleRate / PITCH_LOW_HZ));
+  const correlation = new Float64Array(Math.min(size, maxLag + LOBES + 2));
+  for (let lag = 0; lag < correlation.length; lag++) {
+    const a = energy[size - lag], b = energy[size] - energy[lag];
+    correlation[lag] = a > 0 && b > 0 ? re[lag] / fftSize / Math.sqrt(a * b) : 0;
   }
-  // Skip the lobe around lag 0, then take the first peak that comes close to the best one (avoids octave-down errors).
+  // Skip the lobe around lag 0.
   let from = minLag;
   while (from < maxLag && correlation[from] > 0.5) from++;
-  let best = 0;
-  for (let lag = from; lag <= maxLag; lag++) if (correlation[lag] > best) best = correlation[lag];
+  const isPeak = (lag: number) => correlation[lag] >= correlation[lag - 1] && correlation[lag] >= correlation[lag + 1];
+  let bestLag = from;
+  for (let lag = from; lag <= maxLag; lag++) if (correlation[lag] > correlation[bestLag]) bestLag = lag;
+  const best = isPeak(bestLag) ? Math.max(correlation[bestLag], refinePeak(correlation, bestLag).value) : correlation[bestLag];
   const clarity = Math.min(1, Math.max(0, best));
   if (best < 0.6) return { hz: null, clarity };
+  // The first peak that comes close to the best one, both measured between samples: a later period can fall closer to
+  // a whole lag and look stronger than the first, which read high saws an octave low.
   for (let lag = from; lag <= maxLag; lag++) {
-    if (correlation[lag] >= best * 0.93 && correlation[lag] >= correlation[lag - 1] && correlation[lag] >= correlation[lag + 1]) {
-      const left = correlation[lag - 1], mid = correlation[lag], right = correlation[lag + 1];
-      const denominator = left - 2 * mid + right;
-      const shift = denominator !== 0 ? 0.5 * (left - right) / denominator : 0;
-      return { hz: sampleRate / (lag + Math.max(-1, Math.min(1, shift))), clarity };
+    if (correlation[lag] < best * 0.7 || !isPeak(lag)) continue;
+    const peak = refinePeak(correlation, lag);
+    if (peak.value < best * 0.93) continue;
+    // A peak's place is off by a small part of a lag; read at the m-th period, that error shrinks m times. Double m
+    // while that peak stays as strong (a steady tone), finding each one from the period read so far.
+    let period = peak.lag;
+    for (let m = 2; m * period <= maxLag; m *= 2) {
+      let near = Math.round(m * period);
+      while (near < maxLag && correlation[near + 1] > correlation[near]) near++;
+      while (near > from && correlation[near - 1] > correlation[near]) near--;
+      if (Math.abs(near - m * period) > period / 2) break;
+      const far = refinePeak(correlation, near);
+      if (far.value < best * 0.93) break;
+      period = far.lag / m;
     }
+    return { hz: sampleRate / period, clarity };
   }
   return { hz: null, clarity };
 }
@@ -211,18 +267,24 @@ export function analyzeAudio(left: Float32Array, right: Float32Array, sampleRate
     let end = values.length - 1;
     while (end > topIndex && values[end] < top * 0.1) end--;
     const hopMs = hop / sampleRate * 1000;
-    // Eight pitch readings spread over the audible part.
+    // Eight pitch readings centred over the audible part, in Hz with two decimals (whole Hz were 11 cents off at C2).
+    // An eighth of the sound is a short window that follows fast sweeps; where it finds no pitch, a window of two
+    // periods of the lowest pitch the reading finds takes over, so a short low effect gets readings too.
     const contour: (number | null)[] = [];
     let claritySum = 0, clarityCount = 0;
     if (first >= 0) {
       const span = Math.max(1, last - first + 1);
-      const window = Math.min(2048, Math.max(256, Math.floor(span / 8)));
+      const short = Math.min(2048, Math.max(256, Math.floor(span / 8))), long = Math.min(frames, pitchWindow(sampleRate));
+      const read = (centre: number, window: number) => periodicity(mono, Math.max(0, Math.min(frames - window, centre - (window >> 1))), window, sampleRate);
       for (let i = 0; i < 8; i++) {
         const centre = first + Math.floor(span * (i + 0.5) / 8);
-        const begin = Math.max(0, Math.min(frames - window, centre - (window >> 1)));
-        const reading = span >= 128 ? periodicity(mono, begin, window, sampleRate) : null;
+        let reading = span >= 128 ? read(centre, short) : null;
+        if (span >= 128 && reading?.hz == null && long > short) {
+          const wide = read(centre, long);
+          if (wide?.hz != null) reading = wide;
+        }
         if (reading) { claritySum += reading.clarity; clarityCount++; }
-        contour.push(reading?.hz == null ? null : Math.round(reading.hz));
+        contour.push(reading?.hz == null ? null : round(reading.hz, 2));
       }
     }
     const voiced = contour.filter((hz): hz is number => hz !== null);
