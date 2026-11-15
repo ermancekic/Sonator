@@ -10,9 +10,14 @@
 | Oscillators | A4 is 440 Hz at full scale; triangle, saw and square have their expected level and no DC offset; noise is seeded per sound. |
 | Envelopes and modulation | Attack, decay, sustain and release follow their times; pitch envelope, arpeggio and vibrato move the pitch; velocity scales the level. |
 | Filter and effects | Low- and high-pass cut what they should; reverb, delay, drive, bit and rate reduction act only where sent; the limiter holds -1 dBFS. |
+| Drive, tone and clipper | The oversampled drive types (tube, hard, fold) leave 30 to 40 dB less aliasing than the plain curve; the tone filter cuts above its frequency; the master clipper raises the loudness while the limiter stays idle and the ceiling holds. |
+| Body, unison and variation | Every material rings on its own partials and for its ring time, follows the note with key tracking and stays bounded on a steady tone; unison keeps the level and beats; varied notes differ by seed and stay inside their ranges; soft notes are darker with velocity tone. |
+| Reverb | Classic and hall decay within their target time and at a comparable level; the hall is decorrelated between left and right; pre-delay holds the tail back. |
+| Compatibility | Documents saved before a parameter existed gain it with the value that keeps their sound: a sound effect and a song in the old shape render to the same samples as the engine of that time, at both sample rates; mutations draw the same numbers for the older parameters. |
 | Robustness | 200 random valid patches render without NaN, infinity or runaway levels. |
 | Analysis | Level, pitch, brightness, noisiness, attack and decay are measured correctly; pitch readings stay within 0.2 cents from C2 to C8 and reach down to 30 Hz; the ITU-R BS.1770 reference tone reads -23 LUFS; silence, clipping and lead-in are reported. |
 | Generators | Every category starts at once, stays within the level budget and matches the Sound Guide's ranges. |
+| Instruments, kits and idioms | Every instrument and drum lane is valid and sounds; all kits share lanes, keys and choke; the techno kick holds a long clipped body on a 49 Hz fundamental; a hard-techno arrangement built from the idioms reaches its loudness target with the clipper and without the limiter working. |
 | Documents | Broken documents are rejected with a reason; profile rules warn, or reject when binding; operations are atomic. |
 | Edit scope | Instrument, mix, structure and song-setting changes need their permission; locked layers and tracks stay unchanged; an edit to a reused pattern that leaks into other bars is rejected and names them. |
 | Notation | Lines, chords, holds, triplets and drum lanes parse; wrong bars are reported with line, bar and count; formatting round-trips. Progressions in odd meters round-trip. Chords that do not split a bar evenly fall on whole beats, longer first (two in 3/4 on beats 1 and 3). |

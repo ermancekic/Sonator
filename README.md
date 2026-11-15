@@ -7,10 +7,10 @@ Local sound-effect and music studio with MCP for Codex, Claude and Antigravity, 
 ## Features
 
 - Projects with sound profiles: sample rate, loudness targets, song defaults, allowed waveforms, instrument bank
-- Deterministic synthesizer: two oscillators, wavetables, samples, FM, envelopes, pitch envelope with target and repeat, glide, tracker macros, arpeggio, LFO, filter, drive, bitcrush, phaser, chorus
-- Sound effects from layers, with 17 generators, mutate with locks, variant sets, morphing and search by description (CLAP)
-- Music with tracks, reusable patterns, a chord track that patterns follow, a song plan, piano roll, drum step grid, drum kits, instrument presets, swing and loop region
-- Mixer with volume, pan, sends, automation, EQ, compressor, sidechain ducking, level and balance by measurement and a master limiter
+- Deterministic synthesizer: two oscillators, unison, wavetables, samples, FM, envelopes, pitch envelope with target and repeat, glide, tracker macros, arpeggio, LFO, filter, resonating body, drive types, bitcrush, phaser, chorus, variation per note
+- Sound effects from layers, with 18 generators, mutate with locks, variant sets, morphing and search by description (CLAP)
+- Music with tracks, reusable patterns, a chord track that patterns follow, a song plan, piano roll, drum step grid, drum kits (808, 909, hard techno and more), instrument presets, swing and loop region
+- Mixer with volume, pan, sends, automation, EQ, compressor, sidechain ducking, hall reverb, level and balance by measurement, master clipper and limiter
 - Live playback in the browser that follows edits while it plays
 - Analysis for agents that cannot hear: levels, loudness, sharpness, spectrum, pitch contour, chords and Roman numerals per bar, key, clashes, audibility per track, plan check, composition critic and labelled images
 - Compact music notation with checked bar lines, macros, articulation, chord symbols and degrees, plus a library of worked examples

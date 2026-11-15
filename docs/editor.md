@@ -10,10 +10,12 @@
 
 ## Sound effects
 
-- The **generator rail** creates a coin, laser, explosion, power-up, hit, jump, blip, click, alarm, footsteps, confirm, cancel, whoosh, creature, glitch, jingle or magic sound with a random seed. **Mutate** nudges every control a little for a variation.
+- The **generator rail** creates a coin, laser, explosion, power-up, hit, jump, blip, click, alarm, footsteps, confirm, cancel, whoosh, creature, glitch, jingle, magic or impact sound with a random seed. **Mutate** nudges every control a little for a variation.
 - The picture is the one an agent gets from `inspect_asset`: waveform over a spectrogram with the detected pitch. The numbers below it are the analysis; warnings and errors are listed with their codes.
 - **Layers** play one patch each. Mute, lock, add, duplicate and delete them; the bar shows where a layer sounds within the effect.
 - The inspector edits the selected layer: pitch, start, length, velocity, level, pan, sends, the whole patch and the master. Sliders preview while they move and save once when released; double-click resets a slider. Lists such as arpeggio steps, wavetables and macro steps are typed as numbers separated by commas; an oscillator with the wave *Sample* picks one of the project's samples. *Match level* brings the peak to the project target.
+  - The patch is grouped in signal order: oscillators, unison, volume, pitch, LFO, filter, resonating body, effects, macros, variation and output. Unison and the body fold away while they are off.
+  - The master has level, reverb (type *Classic* or *Hall*, size, damping, level, pre-delay), echo, the clipper and the limiter.
 - `Space` plays, *Play on change* plays after every edit.
 
 ## Music
@@ -23,7 +25,7 @@
 - **Note editor** (bottom panel, `Ctrl+J`): pattern chips with new, duplicate, delete and length, and next to them how the pattern follows the chord track (*off*, *chord*, *scale*, *root*) and the chord it is written against.
   - **Piano roll:** click to add a note and drag to lengthen it; drag a note to move it, its right edge to resize; right-click or `Alt`+click deletes. The *Select* tool or `Shift`+drag selects by frame. Arrow keys move the selection (`Shift` for octaves), `Ctrl+A`, `Ctrl+C`, `Ctrl+X`, `Ctrl+V`, `Ctrl+D` and `Delete` work on the selection. Rows outside the key are darker; the keys on the left play their note.
   - **Drum grid:** click or drag across cells to add or erase hits, `Shift`+click cycles normal, accent and ghost. The lane names play their sound.
-- **Inspector:** track name, lock, voices, instrument (or kit and the sound of every drum lane), song settings (length, time signature, key, swing, loop, chords as text such as `Am | F | C G`) and the mixer with track levels, pan, sends, master effects, limiter and output meter.
+- **Inspector:** track name, lock, voices, instrument (or kit and the sound of every drum lane), song settings (length, time signature, key, swing, loop, chords as text such as `Am | F | C G`) and the mixer with track levels, pan, sends, master effects, clipper, limiter and output meter.
   - Per track: the intensity layer for adaptive exports, insert effects (EQ, compressor, ducking under another track) and automation lanes, each typed as `bar:value` points (`1:-18 5:0`) with a curve.
   - *Match loudness* brings the song to the project's LUFS target; *Balance mix* sets the track volumes by role and then matches the loudness. Both are one undoable step.
   - *Critique* lists the critic's findings and the planned chords that the notes do not play; a click selects the track and moves to the bar.
