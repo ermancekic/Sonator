@@ -600,7 +600,7 @@ const PROGRESSIONS: Idiom[] = [
   },
   {
     id: 'vi-iv-i-v', kind: 'progression', name: 'vi-IV-I-V (emotional pop)',
-    description: 'The pop axis started on the minor chord (Am F C G in C): hopeful and sad at once. Emotional cutscenes, credits and farewells.',
+    description: 'The pop axis started on the minor chord (Am F C G in C): hopeful and sad at once. Emotional cutscenes, credits and farewells. It starts on vi and ends on V, so the key check may read the loop as A minor: end the song on I, or set the relative minor if the melody rests on A.',
     tags: ['pop', 'emotional', 'sad', 'hopeful', 'ballad', 'credits'], bars: 4, scale: 'major',
     progression: 'vi | IV | I | V',
   },

@@ -1,6 +1,6 @@
 # Sound Guide
 
-Version 2026-11-15.1 · `sonator://sound-guide`
+Version 2026-11-15.2 · `sonator://sound-guide`
 
 Working rules for sound effects and music made with Sonator, plus the review checklists that `record_review` expects. Sonator is a deterministic synthesizer: you set notes and parameters, it renders them. You decide what sounds right.
 
