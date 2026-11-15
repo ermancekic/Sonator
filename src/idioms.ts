@@ -386,8 +386,8 @@ const BASS: Idiom[] = [
   },
   {
     id: 'bass-trap-808', kind: 'bass', name: 'Trap 808 slides',
-    description: 'Long sub notes that slide (~) up to the octave and back, then drop to the fifth below and slide back up, leaving gaps for the kick; use a sine sub patch with glide (sub-bass) and the trap groove. Octave 1 suits tonics from A to B; for C to G# use octave 2, or the sub drops below 30 Hz.',
-    tags: ['trap', 'hiphop', 'dark', 'boss', 'tense', 'urban'], bpm: [130, 150], bars: 2, relativeTo: 'chord', octave: 1, follow: 'chord',
+    description: 'Long sub notes that slide (~) up to the octave and back, then drop to the fifth below and slide back up, leaving gaps for the kick; use a sine sub patch with glide (sub-bass) and the trap groove. Written in octave 2: chords up to a fifth below the tonic and the fifth below them still stay above 30 Hz in every key.',
+    tags: ['trap', 'hiphop', 'dark', 'boss', 'tense', 'urban'], bpm: [130, 150], bars: 2, relativeTo: 'chord', octave: 2, follow: 'chord',
     lines: ['1:7 r:1 1:2 ~8:4 ~1:2 | 1:6 r:2 -5:4 ~1:4'],
   },
   {

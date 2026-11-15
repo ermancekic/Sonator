@@ -802,7 +802,12 @@ export function diffMusic(before: MusicDocument, after: MusicDocument, scope: Ed
       if (!outside.length) continue;
       const track = now.get(trackId)!;
       const shared = track.patterns.filter(pattern => track.clips.filter(clip => clip.patternId === pattern.id).length > 1).map(pattern => `${pattern.id} (bars ${barRanges(track.clips.filter(clip => clip.patternId === pattern.id).map(clip => clip.bar))})`);
-      fail('SCOPE_VIOLATION', `Track ${trackId} would also change on bar(s) ${barRanges(outside)}, outside editScope.bars ${scope.bars.from}-${scope.bars.to}.${shared.length ? ` Patterns placed more than once sound on every bar they are placed: ${shared.join(', ')}. To change only some bars, copy the pattern with add_pattern copyFrom, edit the copy and arrange it there.` : ''}`);
+      // A following pattern keeps its line close to the chord before, so a changed chord can move the bars after it.
+      const followed = diff.settings.includes('chords') && track.patterns.some(pattern => pattern.follow);
+      const reason = followed
+        ? ' Its patterns follow the chord track and stay close to the chord before, so a changed chord can move the next bars too; widen editScope.bars to include them.'
+        : shared.length ? ` Patterns placed more than once sound on every bar they are placed: ${shared.join(', ')}. To change only some bars, copy the pattern with add_pattern copyFrom, edit the copy and arrange it there.` : '';
+      fail('SCOPE_VIOLATION', `Track ${trackId} would also change on bar(s) ${barRanges(outside)}, outside editScope.bars ${scope.bars.from}-${scope.bars.to}.${reason}`);
     }
   }
   if (diff.instruments.length && !scope.allowInstrumentChanges) fail('SCOPE_VIOLATION', 'Changing a patch or kit needs editScope.allowInstrumentChanges.');
