@@ -273,10 +273,18 @@ function buildChord(root: number, suffix: string, rootName: string, bass: number
 const spellIn = (pc: number, letter: number, key: SongKey) => spellOn(pc, letter) ?? keySpelling(key.tonic, key.scale).names[pc];
 
 function parseRoman(symbol: string, key: SongKey): ParsedChord | null {
-  const match = /^([b#]?)(VII|VI|IV|V|III|II|I|vii|vi|iv|v|iii|ii|i)(6\/9|[^/]*)(?:\/(.+))?$/.exec(symbol);
-  if (!match) return null;
   const tonic = pitchClass(key.tonic);
   if (tonic === null || !SCALES[key.scale]) return null;
+  // An inversion: the bass as a scale degree after the last slash (I/3 is C/E in C major, V7/V/#4 is D7/F#).
+  const inversion = /^(.+)\/([b#]?)([1-7])$/.exec(symbol);
+  if (inversion) {
+    const chord = parseRoman(inversion[1], key);
+    if (!chord || chord.bass !== chord.root) return null;
+    const degree = Number(inversion[3]) - 1, bass = (tonic + romanStep(degree, inversion[2] === 'b' ? -1 : inversion[2] === '#' ? 1 : 0, key.scale) + 12) % 12;
+    return buildChord(chord.root, chord.suffix, chord.name.slice(0, chord.name.length - chord.suffix.length), bass, spellIn(bass, letterOf(key.tonic) + degree, key));
+  }
+  const match = /^([b#]?)(VII|VI|IV|V|III|II|I|vii|vi|iv|v|iii|ii|i)(6\/9|[^/]*)(?:\/(.+))?$/.exec(symbol);
+  if (!match) return null;
   const [, accidentalText, numeral, rawSuffix, of] = match;
   let accidental = accidentalText === 'b' ? -1 : accidentalText === '#' ? 1 : 0;
   const degree = ROMANS.indexOf(numeral.toUpperCase()) + 1;
@@ -355,29 +363,72 @@ export function romanNumeral(chordName: string, key: SongKey): string {
   const lone = /^\((.+)\)$/.exec(token);
   const symbol = lone ? lone[1] : token;
   const chord = parseChord(symbol);
-  const tonic = pitchClass(key.tonic);
-  if (!chord || tonic === null) return '?';
-  const relative = (chord.root - tonic + 12) % 12;
-  const reads = (degree: number, accidental: number) => ((romanStep(degree, accidental, key.scale) % 12) + 12) % 12 === relative;
-  const letterDegree = ((letterOf(symbol) - letterOf(key.tonic)) % 7 + 7) % 7;
-  // The spelling parseChord reads back to the same root: on the chord's own letter, else the plain step, a flat, a sharp.
-  let step: { degree: number; accidental: number } | null = null;
-  for (const accidental of [0, -1, 1]) if (!step && reads(letterDegree, accidental)) step = { degree: letterDegree, accidental };
-  for (const accidental of [0, -1, 1]) {
-    const degree = step ? -1 : ROMANS.findIndex((_, index) => reads(index, accidental));
-    if (degree >= 0) step = { degree, accidental };
-  }
+  if (!chord || pitchClass(key.tonic) === null) return '?';
+  const step = stepOf(chord.root, letterOf(symbol), key);
   if (!step) return '?';
-  const sign = step.accidental < 0 ? 'b' : step.accidental > 0 ? '#' : '';
-  if (lone) return `(${sign}${step.degree + 1})`;
+  if (lone) return `(${signOf(step.accidental)}${step.degree + 1})`;
+  // An inversion names its bass as a scale degree after a slash, as pop analysis writes it: C/E in C major is I/3.
+  const bassName = symbol.slice(symbol.lastIndexOf('/') + 1);
+  const bassStep = chord.bass !== chord.root ? stepOf(chord.bass, bassName ? letterOf(bassName) : -1, key) : null;
+  const bass = bassStep ? `/${signOf(bassStep.accidental)}${bassStep.degree + 1}` : '';
+  const secondary = secondaryNumeral(chord, key);
+  if (secondary) return `${secondary}${bass}`;
+  // Textbooks write the leading-tone chord of a minor key as vii° (G#dim in A minor), and parseRoman reads it so.
+  const minorKey = heptatonic(key.scale) === SCALES.minor;
+  const sign = minorKey && DIMINISHED.has(chord.suffix) && step.accidental > 0 && step.degree >= 5 ? '' : signOf(step.accidental);
   const numeral = `${sign}${ROMANS[step.degree]}`;
-  const base = chord.third === 3 ? numeral.toLowerCase() : numeral;
-  const suffixes: Record<string, string> = {
-    '': '', m: '', dim: '°', aug: '+', sus2: 'sus2', sus4: 'sus4', '5': '5', '6': '6', m6: '6', '6/9': '6/9', '7': '7', maj7: 'maj7', m7: '7',
-    mMaj7: 'maj7', dim7: '°7', m7b5: 'ø7', '7sus4': '7sus4', '7b5': '7b5', '7#5': '+7', '9': '9', maj9: 'maj9', m9: '9', add9: 'add9',
-    madd9: 'add9', '9sus4': '9sus4', '7b9': '7b9', '7#9': '7#9', '11': '11', m11: '11', '13': '13',
-  };
-  return `${base}${suffixes[chord.suffix] ?? ''}`;
+  return `${chord.third === 3 ? numeral.toLowerCase() : numeral}${ROMAN_SUFFIXES[chord.suffix] ?? ''}${bass}`;
+}
+
+const ROMAN_SUFFIXES: Record<string, string> = {
+  '': '', m: '', dim: '°', aug: '+', sus2: 'sus2', sus4: 'sus4', '5': '5', '6': '6', m6: '6', '6/9': '6/9', '7': '7', maj7: 'maj7', m7: '7',
+  mMaj7: 'maj7', dim7: '°7', m7b5: 'ø7', '7sus4': '7sus4', '7b5': '7b5', '7#5': '+7', '9': '9', maj9: 'maj9', m9: '9', add9: 'add9',
+  madd9: 'add9', '9sus4': '9sus4', '7b9': '7b9', '7#9': '7#9', '11': '11', m11: '11', '13': '13',
+};
+const signOf = (accidental: number) => accidental < 0 ? 'b' : accidental > 0 ? '#' : '';
+
+/**
+ * The scale step (0-6) and accidental of pitch class pc in a key, as Roman numerals and degrees read them: on the letter
+ * the note is spelt on (letter -1 for none), else the plain step, a flat, then a sharp. null when nothing reads back.
+ */
+function stepOf(pc: number, letter: number, key: SongKey): { degree: number; accidental: number } | null {
+  const relative = (pc - (pitchClass(key.tonic) ?? 0) + 12) % 12;
+  const reads = (degree: number, accidental: number) => ((romanStep(degree, accidental, key.scale) % 12) + 12) % 12 === relative;
+  if (letter >= 0) {
+    const degree = ((letter - letterOf(key.tonic)) % 7 + 7) % 7;
+    for (const accidental of [0, -1, 1]) if (reads(degree, accidental)) return { degree, accidental };
+  }
+  for (const accidental of [0, -1, 1]) {
+    const degree = ROMANS.findIndex((_, index) => reads(index, accidental));
+    if (degree >= 0) return { degree, accidental };
+  }
+  return null;
+}
+
+/**
+ * A chromatic dominant or leading-tone chord as the chord it leads to: D7 in C major is V7/V, E is V/vi, F#ø7 viiø7/V,
+ * B7 in A minor V7/v. Chords of the key, the dominant and leading-tone chord of the tonic itself, and chords that lead to
+ * a diminished or foreign chord keep their own numeral; so does I7 in a major key, the blues tonic (in minor it is V7/iv).
+ * Major triads count only in major keys, where the minor key's major IV of melodic minor cannot be mistaken for one.
+ */
+function secondaryNumeral(chord: ParsedChord, key: SongKey): string | null {
+  const tonic = pitchClass(key.tonic);
+  if (tonic === null) return null;
+  const steps = heptatonic(key.scale), inKey = new Set(steps.map(step => (tonic + step) % 12));
+  const tones = [0, chord.third, chord.fifth, chord.seventh].filter((tone): tone is number => tone !== null).map(tone => (chord.root + tone) % 12);
+  if (tones.every(pc => inKey.has(pc))) return null;
+  const minorKey = steps[2] === 3;
+  const dominant = chord.third === 4 && chord.fifth === 7 && chord.sixth === null && (chord.seventh === 10 || (chord.seventh === null && !minorKey));
+  const leading = DIMINISHED.has(chord.suffix);
+  if (!dominant && !leading) return null;
+  if (dominant && !minorKey && chord.root === tonic) return null;
+  const target = (chord.root + (leading ? 1 : 5)) % 12;
+  const degree = steps.findIndex(step => (tonic + step) % 12 === target);
+  if (degree <= 0) return null;
+  const third = (steps[(degree + 2) % 7] - steps[degree] + 12) % 12, fifth = (steps[(degree + 4) % 7] - steps[degree] + 12) % 12;
+  if (fifth !== 7) return null;
+  const goal = third === 3 ? ROMANS[degree].toLowerCase() : ROMANS[degree];
+  return `${leading ? 'vii' : 'V'}${ROMAN_SUFFIXES[chord.suffix] ?? ''}/${goal}`;
 }
 
 /**

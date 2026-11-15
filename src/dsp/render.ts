@@ -180,6 +180,18 @@ const SONG_TAIL_MAX = 8;
 const barTicksOf = (doc: MusicDocument) => PPQ * 4 * doc.timeSignature[0] / doc.timeSignature[1];
 /** Seconds one bar lasts. */
 export const songBarSeconds = (doc: MusicDocument) => 60 / doc.bpm * 4 * doc.timeSignature[0] / doc.timeSignature[1];
+
+/**
+ * The tick a note starting at `start` plays at with the song's swing. Swing delays the off-beat unit of every beat (the
+ * second and fourth sixteenth, or with swingUnit 8 the "and"), counted from the bar line (odd meters such as 7/16 start
+ * every bar on the beat) and with some slack for played timing; triplets and everything else stay put.
+ */
+export function swungTick(doc: Pick<MusicDocument, 'swing' | 'swingUnit' | 'timeSignature'>, start: number): number {
+  if (doc.swing <= 0) return start;
+  const unit = doc.swingUnit === 8 ? PPQ / 2 : PPQ / 4, barTicks = PPQ * 4 * doc.timeSignature[0] / doc.timeSignature[1];
+  const position = start % barTicks, step = Math.round(position / unit);
+  return step % 2 === 1 && step * unit < barTicks && Math.abs(position - step * unit) <= PPQ / 16 ? start + doc.swing * unit : start;
+}
 /** The highest send level a track reaches, automation included. */
 const sendLevel = (track: MusicDocument['tracks'][number], kind: 'reverb' | 'delay') =>
   Math.max(track.sends[kind], ...(track.automation?.find(lane => lane.param === kind)?.points.map(point => point.value) ?? []));
@@ -362,7 +374,6 @@ class SongRenderer extends PullRenderer {
     const settings: ChannelSettings[] = [];
     const buses: BusSpec[] = [];
     const busOf = new Map<string, number>();
-    const sixteenth = PPQ / 4;
     const flam = Math.round(FLAM_SECONDS * sampleRate);
     const spans = chordTimeline(doc);
     const audible = doc.tracks.filter(track => options.only ? options.only.includes(track.id) : !track.muted);
@@ -393,11 +404,7 @@ class SongRenderer extends PullRenderer {
       const duckSource = track.inserts?.duck ? busOf.get(track.inserts.duck.source) ?? -1 : -1;
       buses.push({ id: track.id, channels, automation: track.automation ?? [], inserts: track.inserts, duckSource, sends: { ...track.sends }, panAutomated });
       for (const note of flattenTrack(doc, track, spans)) {
-        // Swing delays the second and fourth sixteenth of every beat, counted from the bar line (odd meters such as 7/16
-        // start every bar on the beat) and with some slack for played timing; triplets and everything else stay put.
-        const position = note.start % barTicks, step = Math.round(position / sixteenth);
-        const swung = doc.swing > 0 && step % 2 === 1 && step * sixteenth < barTicks && Math.abs(position - step * sixteenth) <= sixteenth / 4;
-        const tick = swung ? note.start + doc.swing * sixteenth : note.start;
+        const tick = swungTick(doc, note.start);
         const frame = frameOf(tick);
         const lane = track.kind === 'drums' ? laneChannel.get(note.pitch) : undefined;
         if (track.kind === 'drums' && !lane) continue;

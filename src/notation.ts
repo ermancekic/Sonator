@@ -143,7 +143,7 @@ function expandTokens(tokens: string[], context: { where: string; ticksPerStep: 
         const weights = parts.reduce((sum, part) => sum + part.weight, 0);
         for (const part of parts) {
           const ticks = total * part.weight / weights;
-          if (!Number.isInteger(ticks) || ticks < 1) fail('NOTATION_TUPLET', `${context.where}: "${token}" cannot split ${tuplet[1]} steps into these ${parts.length} notes on whole ticks. Use another length, or a grid of 3, 6 or 12.`);
+          if (!Number.isInteger(ticks) || ticks < 1) fail('NOTATION_TUPLET', `${context.where}: "${token}" cannot split ${tuplet[1]} steps into these ${parts.length} notes on whole ticks (a quarter note has 96). Triplets fit with grid 3, 6 or 12 or a length divisible by 3; quintuplets and septuplets cannot be written exactly, so write them as sixteenths or a triplet figure.`);
           const modifiers = parseModifiers(part.rest, context.where, part.item);
           if (modifiers.repeat !== 1) fail('NOTATION_SYNTAX', `${context.where}: "${part.item}": repeat a tuplet as a whole with (...)!n.`);
           events.push(makeEvent(part.prefix, alternate(part.head, index), ticks, modifiers, context, part.item));

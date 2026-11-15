@@ -120,9 +120,10 @@ const timeSignature = z.tuple([z.number().int().min(1).max(12), z.union([z.liter
 const songKey = z.object({ tonic: z.string().regex(/^[A-G][#b]?$/, 'Use a note name such as C, F# or Bb.'), scale: z.string().min(1).max(30) }).strict();
 const bpm = z.number().min(20).max(300);
 const swing = z.number().min(0).max(0.6);
+const swingUnit = z.union([z.literal(8), z.literal(16)]);
 const barRange = z.object({ from: bar, to: bar }).strict();
 const musicDocument = z.object({
-  kind: z.literal('music'), schemaVersion: z.literal(1), seed, bpm, timeSignature, key: songKey, swing,
+  kind: z.literal('music'), schemaVersion: z.literal(1), seed, bpm, timeSignature, key: songKey, swing, swingUnit: swingUnit.optional(),
   bars: bar, loop: barRange.nullable(), tracks: z.array(track).max(16), master,
   chords: z.array(chordSlot).max(1024).optional(), plan: plan.optional(),
 }).strict();
@@ -176,7 +177,7 @@ export const operation = z.discriminatedUnion('op', [
   }).strict(),
   z.object({ op: z.literal('remove_layer'), layerId: id }).strict(),
   z.object({
-    op: z.literal('song_settings'), bpm: bpm.optional(), timeSignature: timeSignature.optional(), key: songKey.optional(), swing: swing.optional(),
+    op: z.literal('song_settings'), bpm: bpm.optional(), timeSignature: timeSignature.optional(), key: songKey.optional(), swing: swing.optional(), swingUnit: swingUnit.optional(),
     bars: bar.optional(), loop: barRange.nullable().optional(),
   }).strict(),
   z.object({

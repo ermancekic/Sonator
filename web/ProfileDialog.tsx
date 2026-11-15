@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { SCALE_NAMES } from '../src/theory';
 import type { PresetCatalog, ProfilePreset, Project, SoundProfile, Wave } from '../src/types';
 import { useT } from './i18n';
+import { SCALE_LABELS } from './song-helpers';
 import { Icon, IconButton } from './icons';
 import { OPTION_LABELS } from './patch-helpers';
 import './profile.css';
@@ -95,7 +96,7 @@ export function ProfileDialog({ project, presets, busy, onSave, onClose }: Profi
               {TONICS.map(tonic => <option key={tonic}>{tonic}</option>)}
             </select>
             <select value={profile.defaults.key.scale} onChange={event => update({ defaults: { ...profile.defaults, key: { ...profile.defaults.key, scale: event.target.value } } })}>
-              {SCALE_NAMES.map(scale => <option key={scale}>{scale}</option>)}
+              {SCALE_NAMES.map(scale => <option key={scale} value={scale}>{t(SCALE_LABELS[scale] ?? scale)}</option>)}
             </select>
           </span>
         </label>

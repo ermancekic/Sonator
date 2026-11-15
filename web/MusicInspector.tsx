@@ -7,7 +7,7 @@ import { Icon, IconButton } from './icons';
 import { MASTER_LABELS, MASTER_SLIDERS, TRACK_SLIDERS, masterOperation, masterValue, slider, trackOperation, type MasterPath } from './mix-helpers';
 import { ParamSlider, PatchEditor } from './PatchEditor';
 import { player } from './player';
-import { chordsOperation, chordText, cleanChordText } from './song-helpers';
+import { chordsOperation, chordText, cleanChordText, SCALE_LABELS } from './song-helpers';
 import { AutomationLanes, InsertEffects, type Commit, type Preview } from './TrackProduction';
 import { useSongPlaying } from './use-playhead';
 import { formatPan } from './view-helpers';
@@ -155,13 +155,19 @@ export function SongSettings({ doc, editable, commit }: { doc: MusicDocument; ed
     </label>
     <label className="param-row"><span>{t('Tonleiter')}</span>
       <select disabled={!editable} value={doc.key.scale} onChange={event => setSong({ key: { ...doc.key, scale: event.target.value } }, t('Tonart geändert'))}>
-        {SCALE_NAMES.map(scale => <option key={scale} value={scale}>{scale}</option>)}
+        {SCALE_NAMES.map(scale => <option key={scale} value={scale}>{t(SCALE_LABELS[scale] ?? scale)}</option>)}
       </select>
     </label>
     <ChordField doc={doc} editable={editable} commit={commit}/>
-    <ParamSlider spec={{ ...SWING, description: t('Verzögert jede zweite Sechzehntel: ein lockerer, swingender Groove.') }} value={doc.swing} label={t('Swing')}
+    <ParamSlider spec={{ ...SWING, description: t('Verzögert die Off-Beats im Swing-Raster: ein lockerer, swingender Groove.') }} value={doc.swing} label={t('Swing')}
       format={value => `${Math.round(value * 100)} %`} disabled={!editable}
       onPreview={() => undefined} onCommit={values => setSong({ swing: values.swing as number }, t('Swing geändert'))}/>
+    <label className="param-row" title={t('Welche Noten der Swing verzögert: Sechzehntel für Funk, Hip-Hop und Lo-Fi, Achtel für Jazz, Blues und Shuffle.')}><span>{t('Swing-Raster')}</span>
+      <select disabled={!editable} value={doc.swingUnit ?? 16} onChange={event => setSong({ swingUnit: Number(event.target.value) === 8 ? 8 : 16 }, t('Swing geändert'))}>
+        <option value={16}>{t('Sechzehntel')}</option>
+        <option value={8}>{t('Achtel')}</option>
+      </select>
+    </label>
     <div className="param-row loop-row"><span>{t('Loop')}</span>
       {doc.loop
         ? <span className="loop-value">{t('Takt {from} bis {to}', { from: doc.loop.from, to: doc.loop.to })}

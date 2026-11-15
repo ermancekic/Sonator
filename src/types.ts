@@ -156,8 +156,10 @@ export interface MusicDocument {
   bpm: number;
   timeSignature: [number, number];
   key: SongKey;
-  /** 0..0.6: every second sixteenth is delayed by this fraction of a sixteenth. Playback only. */
+  /** 0..0.6: the off-beat swingUnit note of every beat is delayed by this fraction of that note. Playback only. */
   swing: number;
+  /** The note value swing delays: 16 (default) the second and fourth sixteenth of each beat, 8 the off-beat eighth. */
+  swingUnit?: 8 | 16;
   bars: number;
   /** Inclusive 1-based bar range that repeats; null plays once. */
   loop: { from: number; to: number } | null;
@@ -282,7 +284,7 @@ export type Operation =
   | { op: 'update_layer'; layerId: string; name?: string; muted?: boolean; locked?: boolean; pitch?: number; start?: number; length?: number; velocity?: number; gain?: number; pan?: number; sends?: Partial<Sends> }
   | { op: 'remove_layer'; layerId: string }
   // music structure
-  | { op: 'song_settings'; bpm?: number; timeSignature?: [number, number]; key?: SongKey; swing?: number; bars?: number; loop?: { from: number; to: number } | null }
+  | { op: 'song_settings'; bpm?: number; timeSignature?: [number, number]; key?: SongKey; swing?: number; swingUnit?: 8 | 16; bars?: number; loop?: { from: number; to: number } | null }
   | { op: 'add_track'; id: string; name?: string; kind?: 'synth' | 'drums'; copyFrom?: string; preset?: string; patch?: Patch; kit?: string; index?: number }
   | { op: 'update_track'; trackId: string; name?: string; volume?: number; pan?: number; muted?: boolean; locked?: boolean; sends?: Partial<Sends>; polyphony?: number; intensity?: number | null }
   | { op: 'remove_track'; trackId: string }

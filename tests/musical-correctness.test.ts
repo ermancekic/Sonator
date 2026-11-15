@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { applyOperations, createDocument, fullScope } from '../src/engine.js';
 import { encodeMidi, keyFifths, parseMidi } from '../src/midi.js';
 import { formatProgression, parseProgression } from '../src/notation.js';
+import { swungTick } from '../src/dsp/render.js';
 import { readScore } from '../src/score-text.js';
 import { degreePitch, keySpelling, nameChord, noteName, parseChord, romanNumeral, tonicChord, voiceChord } from '../src/theory.js';
 import type { MusicDocument, Operation, SongKey } from '../src/types.js';
@@ -21,7 +22,7 @@ describe('spelling in the key', () => {
     expect(heard(key('C', 'major'), [10, 2, 5], 46)).toBe('Bb bVII');
     expect(heard(key('C', 'major'), [8, 0, 3], 44)).toBe('Ab bVI');
     expect(heard(key('G', 'major'), [10, 2, 5], 46)).toBe('Bb bIII');
-    expect(heard(key('D', 'minor'), [1, 4, 7], 49)).toBe('C#dim #vii°');
+    expect(heard(key('D', 'minor'), [1, 4, 7], 49)).toBe('C#dim vii°');
     expect(heard(key('C', 'mixolydian'), [10, 2, 5], 46)).toBe('Bb VII');
     expect(heard(key('Gb', 'major'), [11, 3, 6], 47)).toBe('Cb IV');
     expect(heard(key('F#', 'major'), [5, 8, 11], 53)).toBe('E#dim vii°');
@@ -30,8 +31,8 @@ describe('spelling in the key', () => {
     expect(noteName(60, keySpelling('C#', 'harmonic-minor'))).toBe('B#3');
   });
   it('writes chromatic diminished chords as leading-tone chords and slash basses by their interval', () => {
-    expect(heard(key('C', 'major'), [1, 4, 7, 10], 49)).toBe('C#dim7 #i°7');
-    expect(heard(key('C', 'major'), [6, 9, 0, 4], 54)).toBe('F#m7b5 #ivø7');
+    expect(heard(key('C', 'major'), [1, 4, 7, 10], 49)).toBe('C#dim7 vii°7/ii');
+    expect(heard(key('C', 'major'), [6, 9, 0, 4], 54)).toBe('F#m7b5 viiø7/V');
     expect(nameChord(weights(4, 8, 11), 56, keySpelling('C', 'major'))).toBe('E/G#');
     expect(nameChord(weights(9, 0, 4, 7), 43, keySpelling('A', 'minor'))).toBe('Am7/G');
     expect(nameChord(weights(0, 4, 7, 6), 54, keySpelling('C', 'major'))).toBe('C/F#');
@@ -50,6 +51,13 @@ describe('chord symbols and Roman numerals', () => {
   it('reads diminished vi and vii in minor as the raised sixth and leading tone', () => {
     const aMinor = key('A', 'minor');
     expect(['vii°', 'vii°7', 'viiø7', 'vi°', 'ii7b5', 'VII', 'VI'].map(symbol => parseChord(symbol, aMinor)?.name)).toEqual(['G#dim', 'G#dim7', 'G#m7b5', 'F#dim', 'Bm7b5', 'G', 'F']);
+  });
+  it('names inversions by their bass degree and chromatic dominants by the chord they lead to', () => {
+    const cMajor = key('C', 'major'), aMinor = key('A', 'minor');
+    const romans = (k: SongKey, names: string[]) => names.map(name => romanNumeral(name, k));
+    expect(romans(cMajor, ['C/E', 'G/B', 'D7', 'D/F#', 'E', 'A7', 'C7', 'Bb', 'G7'])).toEqual(['I/3', 'V/7', 'V7/V', 'V/V/#4', 'V/vi', 'V7/ii', 'I7', 'bVII', 'V7']);
+    expect(romans(aMinor, ['E7', 'G#dim7', 'B7', 'A7', 'D', 'Am/C'])).toEqual(['V7', 'vii°7', 'V7/v', 'V7/iv', 'IV', 'i/3']);
+    for (const name of ['C/E', 'D7', 'D/F#', 'F#m7b5', 'Am7/G']) expect(parseChord(romanNumeral(name, cMajor), cMajor)?.name).toBe(name);
   });
   it('gives locrian a diminished tonic', () => {
     expect(tonicChord(key('B', 'locrian')).name).toBe('Bdim');
@@ -94,6 +102,22 @@ describe('MIDI', () => {
     ] as Operation[], fullScope(), {}).document as MusicDocument;
     const notes = parseMidi(encodeMidi(doc)).tracks.flatMap(track => track.notes).map(note => [note.start, note.length]);
     expect(notes).toEqual([[0, 96], [96, 192]]);
+  });
+});
+
+describe('swing and metre', () => {
+  it('swings sixteenths or eighths from the bar line and leaves triplets alone', () => {
+    const sixteenths = { swing: 0.5, timeSignature: [4, 4] as [number, number] }, eighths = { ...sixteenths, swingUnit: 8 as const };
+    expect([0, 24, 48, 72, 26, 32].map(tick => swungTick(sixteenths, tick))).toEqual([0, 36, 48, 84, 38, 32]);
+    expect([0, 24, 48, 64, 144].map(tick => swungTick(eighths, tick))).toEqual([0, 24, 72, 64, 168]);
+    expect([0, 72, 144].map(tick => swungTick({ swing: 0.5, timeSignature: [3, 16] }, tick))).toEqual([0, 72, 144]);
+  });
+  it('keeps chords at their place in the bar when the time signature changes', () => {
+    const doc = applyOperations(createDocument({ kind: 'music', bpm: 120, key: { tonic: 'C', scale: 'major' }, bars: 2, tracks: [] }), [
+      { op: 'set_chords', progression: 'C _ G _ | F' }, { op: 'song_settings', timeSignature: [6, 8], swingUnit: 8 },
+    ] as Operation[], fullScope(), {}).document as MusicDocument;
+    expect(doc.chords?.map(slot => [slot.bar, slot.beat, slot.symbol])).toEqual([[1, 1, 'C'], [1, 4, 'G'], [2, 1, 'F']]);
+    expect(doc.swingUnit).toBe(8);
   });
 });
 

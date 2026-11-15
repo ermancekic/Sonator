@@ -289,7 +289,7 @@ const FILLS: Idiom[] = [
   },
   {
     id: 'snare-roll-build', kind: 'transition', name: 'Snare roll build',
-    description: 'Four-bar build: snare in quarters, then eighths, then sixteenths, then 32nd rolls, growing from ghost notes to accents while the kick drops out in the last bar. Before a drop or a boss phase; add a riser on a noise track and a crash on the downbeat after it.',
+    description: 'Four-bar build: snare in quarters, then eighths, then sixteenths, then 32nd rolls, growing from ghost notes to accents while the kick drops out in the last bar; the rolls play at normal velocity, so automate volume "1:-9 5:0" for a crescendo. Before a drop or a boss phase; add a riser on a noise track and a crash on the downbeat after it.',
     tags: ['edm', 'house', 'techno', 'trance', 'build', 'riser', 'tense', 'boss'], bpm: [120, 140], bars: 4,
     drums: {
       snare: 'o---o---o---o---|o-o-o-o-x-x-x-x-|xxxxxxxxXXXXXXXX|rrrrrrrrrrrrrrrr',
@@ -368,15 +368,15 @@ const BASS: Idiom[] = [
   },
   {
     id: 'bass-funk', kind: 'bass', name: 'Syncopated funk bass',
-    description: 'Sixteenth syncopation: a long root, a ghosted pickup, short octave pops (staccato) and a 5-7-8 run into the next pop. Lock it with the funk groove; mute single notes to make room for the kick.',
+    description: 'Sixteenth syncopation: a long root, a ghosted pickup, short octave pops (staccato) and a 5-b7-8 run into the next pop. Lock it with the funk groove; mute single notes to make room for the kick.',
     tags: ['funk', 'disco', 'soul', 'groovy', 'town', 'shop', 'upbeat'], bpm: [92, 118], bars: 1, relativeTo: 'chord', octave: 2, follow: 'chord',
-    lines: ["1:3 1:1@70 8:2' 1:1 1:1@70 r:2 5:1 7:1 8:2' 7:1 5:1"],
+    lines: ["1:3 1:1@70 8:2' 1:1 1:1@70 r:2 5:1 b7:1 8:2' b7:1 5:1"],
   },
   {
     id: 'bass-acid-303', kind: 'bass', name: 'Acid 303 line',
-    description: 'Sixteenth acid line with octave jumps, accents (@120) and slides (~) on the third, fifth and seventh. Use the acid-glide instrument and automate its cutoff for the squelch build.',
+    description: 'Sixteenth acid line with octave jumps, accents (@120) and slides (~) on the third, fifth and minor seventh. Use the acid-glide instrument and automate its cutoff for the squelch build.',
     tags: ['acid', 'techno', 'house', 'rave', 'tense', 'cyber', 'cave'], bpm: [120, 138], bars: 1, relativeTo: 'chord', octave: 2, follow: 'chord',
-    lines: ['1:1@120 1:1 8:1 1:1 r:1 1:1@120 ~3:1 1:1 8:1@120 1:1 ~5:1 1:1 r:1 8:1 ~7:1@120 5:1'],
+    lines: ['1:1@120 1:1 8:1 1:1 r:1 1:1@120 ~3:1 1:1 8:1@120 1:1 ~5:1 1:1 r:1 8:1 ~b7:1@120 5:1'],
   },
   {
     id: 'bass-dnb-reese', kind: 'bass', name: 'Drum and bass reese',
@@ -563,9 +563,9 @@ const MELODIES: Idiom[] = [
   },
   {
     id: 'melody-tense', kind: 'melody', name: 'Tense motif',
-    description: 'Short repeated tonics nagged by the half step above (#1, the Phrygian flat second) and a drop to the subtonic. Stealth, danger and boss approaches; staccato square or pluck, over a drone or pedal bass.',
+    description: 'Short repeated tonics nagged by the half step above (b2, the Phrygian flat second) and a drop to the subtonic. Stealth, danger and boss approaches; staccato square or pluck, over a drone or pedal bass.',
     tags: ['tense', 'danger', 'stealth', 'boss', 'battle', 'horror', 'dark'], bpm: [90, 150], bars: 2, relativeTo: 'scale', octave: 4, scale: 'minor',
-    lines: ["1:2' 1:2' #1:2' 1:2' r:4 1:2' 1:2' | #1:4 1:4 -7:4 r:4"],
+    lines: ["1:2' 1:2' b2:2' 1:2' r:4 1:2' 1:2' | b2:4 1:4 -7:4 r:4"],
   },
   {
     id: 'melody-triumphant', kind: 'melody', name: 'Triumphant fanfare',
@@ -642,9 +642,9 @@ const PROGRESSIONS: Idiom[] = [
   },
   {
     id: 'mixolydian-rock', kind: 'progression', name: 'I-bVII-IV (mixolydian rock)',
-    description: 'Major tonic, the flat seventh chord and IV (G F C in G mixolydian; written VII because the mode\'s seventh step is already flat). Rock, celtic and open-world adventure.',
+    description: 'Major tonic, the flat seventh chord and IV (G F C in G mixolydian; bVII and VII are the same chord here, since the mode\'s seventh step is already flat). Rock, celtic and open-world adventure.',
     tags: ['mixolydian', 'rock', 'adventure', 'heroic', 'overworld', 'celtic'], bars: 4, scale: 'mixolydian',
-    progression: 'I | VII | IV | I',
+    progression: 'I | bVII | IV | I',
   },
   {
     id: 'andalusian', kind: 'progression', name: 'i-VII-VI-V (Andalusian cadence)',

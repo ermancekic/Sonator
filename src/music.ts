@@ -165,6 +165,7 @@ export function validateMusic(doc: MusicDocument, context: EngineContext): Issue
   const keyValid = pitchClass(doc.key?.tonic ?? '') !== null && !!SCALES[doc.key?.scale ?? ''];
   if (!keyValid) error('INVALID_SONG', `key needs a tonic such as C, F# or Bb and a scale out of ${Object.keys(SCALES).join(', ')}.`);
   if (!inRange(doc.swing, 0, 0.6)) error('INVALID_SONG', 'swing must be between 0 and 0.6.');
+  if (doc.swingUnit !== undefined && doc.swingUnit !== 8 && doc.swingUnit !== 16) error('INVALID_SONG', 'swingUnit must be 8 (eighths) or 16 (sixteenths).');
   if (!Number.isInteger(doc.bars) || doc.bars < 1 || doc.bars > LIMITS.songBars) { error('INVALID_SONG', `A song has 1 to ${LIMITS.songBars} bars.`); return issues; }
   if (inRange(doc.bpm, 20, 300) && doc.bars * barSeconds(doc) > LIMITS.songMinutes * 60) error('SONG_LENGTH', `A song may last at most ${LIMITS.songMinutes} minutes; ${doc.bars} bars at ${doc.bpm} bpm are longer.`);
   if (doc.loop !== null && (!Number.isInteger(doc.loop?.from) || !Number.isInteger(doc.loop?.to) || doc.loop.from < 1 || doc.loop.to > doc.bars || doc.loop.from > doc.loop.to)) {
@@ -376,7 +377,12 @@ export function applyMusicOperation(doc: MusicDocument, operation: Operation, co
   switch (operation.op) {
     case 'set_master': applyMasterChange(doc.master, operation); return;
     case 'song_settings': {
-      assign(doc, operation, ['bpm', 'timeSignature', 'key', 'swing', 'bars']);
+      const beatsBefore = doc.timeSignature[0];
+      assign(doc, operation, ['bpm', 'timeSignature', 'key', 'swing', 'swingUnit', 'bars']);
+      // Chords keep their place in the bar when the metre changes, so none lies beyond the bar: halfway through a 4/4 bar
+      // is halfway through a 3/4 or 6/8 bar (beat 3 becomes 2.5 or 4).
+      const beats = doc.timeSignature[0];
+      if (beats !== beatsBefore) for (const slot of doc.chords ?? []) slot.beat = Math.round((1 + (slot.beat - 1) * beats / beatsBefore) * 1000) / 1000;
       if (operation.loop !== undefined) doc.loop = operation.loop;
       return;
     }
@@ -773,7 +779,7 @@ export function diffMusic(before: MusicDocument, after: MusicDocument, scope: Ed
   }
   for (const track of before.tracks) if (!now.has(track.id)) diff.structure.push(`track ${track.id} removed`);
   if (before.tracks.length === after.tracks.length && before.tracks.every(track => now.has(track.id)) && before.tracks.some((track, index) => after.tracks[index].id !== track.id)) diff.structure.push('tracks reordered');
-  for (const key of ['bpm', 'timeSignature', 'key', 'swing', 'bars', 'loop', 'seed', 'chords', 'plan'] as const) if (!same(before[key] ?? null, after[key] ?? null)) diff.settings.push(key);
+  for (const key of ['bpm', 'timeSignature', 'key', 'swing', 'swingUnit', 'bars', 'loop', 'seed', 'chords', 'plan'] as const) if (!same(before[key] ?? null, after[key] ?? null)) diff.settings.push(key);
   if (!same(before.master, after.master)) diff.mix.push('master');
 
   // Scope

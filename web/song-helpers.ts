@@ -61,6 +61,13 @@ export const FOLLOW_OPTIONS: { value: FollowMode | 'off'; label: string; descrip
   { value: 'root', label: msg('Grundton'), description: msg('Verschiebt das Pattern parallel um den Abstand der Grundtöne.') },
 ];
 
+/** Names of the scales in the interface's source language, by scale id. */
+export const SCALE_LABELS: Record<string, string> = {
+  major: msg('Dur'), minor: msg('Moll'), dorian: msg('Dorisch'), phrygian: msg('Phrygisch'), lydian: msg('Lydisch'), mixolydian: msg('Mixolydisch'),
+  locrian: msg('Lokrisch'), 'harmonic-minor': msg('Harmonisch Moll'), 'melodic-minor': msg('Melodisch Moll'), 'major-pentatonic': msg('Dur-Pentatonik'),
+  'minor-pentatonic': msg('Moll-Pentatonik'), blues: msg('Blues'), chromatic: msg('Chromatisch'),
+};
+
 /** The tonic chord of a key as a symbol, what a following pattern is written against without chordRef: C, Am, Bdim. */
 export const tonicSymbol = (key: MusicDocument['key']) => `${key.tonic}${key.scale === 'locrian' ? 'dim' : /minor|dorian|phrygian|blues/.test(key.scale) ? 'm' : ''}`;
 
