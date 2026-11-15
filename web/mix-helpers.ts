@@ -11,14 +11,17 @@ export const MASTER_SLIDERS = {
   'reverb.size': slider('reverb.size', 0, 1, 0.5, '', msg('Größe des Raums.')),
   'reverb.damp': slider('reverb.damp', 0, 1, 0.5, '', msg('Wie schnell die Höhen im Hall verschwinden.')),
   'reverb.level': slider('reverb.level', 0, 1, 0.35, '', msg('Lautstärke des Halls.')),
+  'reverb.predelay': slider('reverb.predelay', 0, 0.25, 0, 's', msg('Zeit, bis der Hall einsetzt.')),
   'delay.time': slider('delay.time', 0.01, 2, 0.25, 's', msg('Abstand der Echos.'), { scale: 'log' }),
   'delay.feedback': slider('delay.feedback', 0, 0.9, 0.35, '', msg('Wie oft sich das Echo wiederholt.')),
   'delay.level': slider('delay.level', 0, 1, 0.3, '', msg('Lautstärke des Echos.')),
+  clip: slider('clip', 0, 24, 0, 'dB', msg('Drückt den Mix in einen weichen Clipper: lauter und dichter, ohne zu pumpen.'), { off: 0 }),
 };
 export type MasterPath = keyof typeof MASTER_SLIDERS;
 export const MASTER_LABELS: Record<MasterPath, string> = {
   gain: msg('Pegel'), 'reverb.size': msg('Hall: Größe'), 'reverb.damp': msg('Hall: Dämpfung'), 'reverb.level': msg('Hall: Pegel'),
-  'delay.time': msg('Echo: Zeit'), 'delay.feedback': msg('Echo: Wiederholung'), 'delay.level': msg('Echo: Pegel'),
+  'reverb.predelay': msg('Hall: Vorverzögerung'),
+  'delay.time': msg('Echo: Zeit'), 'delay.feedback': msg('Echo: Wiederholung'), 'delay.level': msg('Echo: Pegel'), clip: msg('Clipper'),
 };
 
 /** Turns flat slider values such as {"reverb.size": 0.7} into a set_master operation. */

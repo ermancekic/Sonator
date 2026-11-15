@@ -47,11 +47,26 @@ export function resolvePatch(source: { preset?: string; patch?: Patch }, context
   return undefined;
 }
 
+export const REVERB_TYPES = ['classic', 'hall'] as const;
+
+/**
+ * A master saved before the reverb type, the pre-delay and the clipper existed lacks them: fill them with the values
+ * that keep its sound (classic reverb, no pre-delay, no clipping). Returns the same object when nothing was missing.
+ */
+export function normalizeMaster(master: Master): Master {
+  if (master === null || typeof master !== 'object' || master.reverb === null || typeof master.reverb !== 'object') return master;
+  if (master.clip !== undefined && master.reverb.type !== undefined && master.reverb.predelay !== undefined) return master;
+  return { ...master, clip: master.clip ?? 0, reverb: { ...master.reverb, type: master.reverb.type ?? 'classic', predelay: master.reverb.predelay ?? 0 } };
+}
+
 export function masterProblems(master: Master): string[] {
   const problems: string[] = [];
   if (master === null || typeof master !== 'object') return ['master must be an object.'];
   if (!inRange(master.gain, -24, 12)) problems.push('master.gain must be between -24 and 12 dB.');
   for (const key of ['size', 'damp', 'level'] as const) if (!inRange(master.reverb?.[key], 0, 1)) problems.push(`master.reverb.${key} must be between 0 and 1.`);
+  if (!REVERB_TYPES.includes(master.reverb?.type)) problems.push(`master.reverb.type must be one of ${REVERB_TYPES.join(', ')}.`);
+  if (!inRange(master.reverb?.predelay, 0, 0.25)) problems.push('master.reverb.predelay must be between 0 and 0.25 seconds.');
+  if (!inRange(master.clip, 0, 24)) problems.push('master.clip must be between 0 and 24 dB.');
   if (!inRange(master.delay?.time, 0.01, 2)) problems.push('master.delay.time must be between 0.01 and 2 seconds.');
   if (!inRange(master.delay?.feedback, 0, 0.9)) problems.push('master.delay.feedback must be between 0 and 0.9.');
   if (!inRange(master.delay?.level, 0, 1)) problems.push('master.delay.level must be between 0 and 1.');
@@ -62,6 +77,7 @@ export function masterProblems(master: Master): string[] {
 export function applyMasterChange(master: Master, change: Extract<Operation, { op: 'set_master' }>) {
   if (change.gain !== undefined) master.gain = change.gain;
   if (change.limiter !== undefined) master.limiter = change.limiter;
+  if (change.clip !== undefined) master.clip = change.clip;
   master.reverb = merged(master.reverb, change.reverb);
   master.delay = merged(master.delay, change.delay);
 }

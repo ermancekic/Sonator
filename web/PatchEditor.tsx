@@ -61,7 +61,7 @@ export function EnvelopeGraph({ adsr, label }: { adsr: Adsr; label: string }) {
 }
 
 /** What a slider needs to know about its value; every patch parameter has one, other controls describe theirs the same way. */
-export type SliderSpec = Pick<ParamSpec, 'path' | 'min' | 'max' | 'scale' | 'integer' | 'unit' | 'default' | 'description'>;
+export type SliderSpec = Pick<ParamSpec, 'path' | 'min' | 'max' | 'scale' | 'integer' | 'unit' | 'default' | 'description' | 'off'>;
 
 /**
  * One labelled slider. It previews while it moves and commits once when the gesture ends; a double-click restores
@@ -175,13 +175,14 @@ export function PatchEditor({ patch, disabled, onPreview, onCommit, presets, onP
     {onSave && <SaveToBank disabled={disabled} onSave={onSave}/>}
     {PARAM_GROUPS.map(group => {
       const specs = PATCH_PARAMS.filter(spec => spec.group === group.id);
-      // An oscillator that is switched off, or a filter set to "off", folds away its remaining controls.
-      const off = (group.id === 'osc2' && patch.osc2.level === 0 && patch.fm === 0) || (group.id === 'filter' && patch.filter.type === 'off');
+      // An oscillator that is switched off, a filter set to "off", a single unison voice or a silent body folds away its remaining controls.
+      const off = (group.id === 'osc2' && patch.osc2.level === 0 && patch.fm === 0) || (group.id === 'filter' && patch.filter.type === 'off')
+        || (group.id === 'unison' && patch.unison.voices === 1) || (group.id === 'body' && patch.body.mix === 0);
       const envelope = group.id === 'amp' ? patch.amp : group.id === 'filter' && !off ? patch.filter.env : null;
       return <details className="compact-details param-group" key={group.id} open={open.includes(group.id) || undefined}>
         <summary>{t(group.label)}{off && <small> · {t('Aus')}</small>}</summary>
         {envelope && <EnvelopeGraph adsr={envelope} label={t('Hüllkurve')}/>}
-        {specs.filter(spec => relevant(spec) && (!off || spec.path === 'osc2.level' || spec.path === 'fm' || spec.path === 'osc2.wave' || spec.path === 'filter.type')).map(control)}
+        {specs.filter(spec => relevant(spec) && (!off || ['osc2.level', 'fm', 'osc2.wave', 'filter.type', 'unison.voices', 'body.mix'].includes(spec.path))).map(control)}
       </details>;
     })}
   </div>;

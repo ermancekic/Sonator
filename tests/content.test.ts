@@ -17,7 +17,7 @@ const LENGTH: Record<SfxCategory, [number, number]> = {
   click: [0.01, 0.06], blip: [0.04, 0.12], coin: [0.15, 0.5], jump: [0.12, 0.3], laser: [0.08, 0.35], hit: [0.05, 0.2],
   explosion: [0.6, 2.5], powerup: [0.4, 1.2], alarm: [0.5, 1.5],
   footstep: [0.055, 0.18], confirm: [0.08, 0.25], cancel: [0.08, 0.25], whoosh: [0.25, 0.8], creature: [0.18, 0.7],
-  glitch: [0.1, 0.5], jingle: [0.6, 1.5], magic: [0.5, 1.4], random: [0.01, 3.5],
+  glitch: [0.1, 0.5], jingle: [0.6, 1.5], magic: [0.5, 1.4], impact: [0.04, 1.3], random: [0.01, 3.5],
 };
 
 interface Measured { report: ReturnType<typeof analyzeAudio>; doc: SfxDocument; onsetMs: number; window: (from: number, to: number) => number; peakIn: (from: number, to: number) => number }

@@ -1,7 +1,8 @@
 // Browser-safe. One Voice renders one note of a Patch; a Channel owns the voices of one patch plus its output effects.
 // Hot paths use numeric fields and typed arrays only and never allocate.
+import { MAX_UNISON } from '../patch.js';
 import type { Adsr, Patch, SampleData, Sends, Wave } from '../types.js';
-import { Chorus, Phaser, drive } from './effects.js';
+import { Body, Chorus, Drive, OVERSAMPLE_LATENCY, Phaser, Tone, drive } from './effects.js';
 import { TAU, cos, dbToGain, exp, midiToHz, mixSeed, pow, sin, tan } from './math.js';
 
 /** Frames per control update. Pitch and filter move in straight lines between updates. */
@@ -15,11 +16,23 @@ const WAVE_ID: Record<Wave, number> = { sine: 0, triangle: 1, saw: 2, square: 3,
 const LFO_ID = { sine: 0, triangle: 1, square: 2, random: 3 } as const;
 const FILTER_ID = { off: 0, lp: 1, hp: 2, bp: 3 } as const;
 const NO_TABLE = new Float32Array([0]);
+/** A seeded number in [0, 1) for one property of one note. */
+const chance = (seed: number, property: number) => mixSeed(seed, property) / 4294967296;
 
 function blep(t: number, dt: number): number {
   if (t < dt) { t /= dt; return t + t - t * t - 1; }
   if (t > 1 - dt) { t = (t - 1) / dt; return t * t + t + t + 1; }
   return 0;
+}
+
+/** One sample of a tonal wave at phase p (0..1) advancing by inc per frame; the unison copies use it. */
+function periodic(wave: number, p: number, inc: number, duty: number, table: Float32Array): number {
+  if (wave === 0) return sin(TAU * p);
+  if (wave === 1) return 1 - 4 * Math.abs(p - 0.5);
+  if (wave === 2) return 2 * p - 1 - blep(p, inc);
+  if (wave === 7) return table[Math.floor(p * table.length)];
+  let shifted = p + 1 - duty; if (shifted >= 1) shifted -= 1;
+  return (p < duty ? 1 : -1) + blep(p, inc) - blep(shifted, inc) - (2 * duty - 1);
 }
 
 /** Level of an ADSR at time t (seconds) for a note held for gate seconds. Used at control rate. */
@@ -90,6 +103,13 @@ export class Voice {
   // lfo
   private lfoRandom = 0; private lfoRandomStep = -1; private lfoSeed = 1;
   private tremolo = 1;
+  // unison: copies of the tonal oscillators, each with its own phase and a pitch ratio around the note
+  private unison = 1; private unisonGain = 1;
+  private readonly unisonRatio = new Float64Array(MAX_UNISON);
+  private readonly unisonPhase1 = new Float64Array(MAX_UNISON);
+  private readonly unisonPhase2 = new Float64Array(MAX_UNISON);
+  // what this note does differently from the last one: semitones of pitch and of cutoff
+  private varyPitch = 0; private cutoffOffset = 0;
 
   constructor(private readonly sampleRate: number) {}
 
@@ -104,16 +124,33 @@ export class Voice {
     this.glideFrom = pitch; this.glideStart = 0; this.glideFrames = 0;
     this.vib = sources.articulation?.vib ?? 0; this.bend = sources.articulation?.bend ?? 0; this.bendStart = 0;
     const v = velocity / 127;
-    this.amplitude = v * Math.sqrt(v);
+    const { vary, unison } = patch;
+    // Every difference between notes comes from the note's seed, so a render stays reproducible.
+    this.amplitude = v * Math.sqrt(v) * (vary.level > 0 ? dbToGain(-chance(seed, 11) * vary.level) : 1);
+    this.varyPitch = vary.pitch > 0 ? (chance(seed, 12) * 2 - 1) * vary.pitch / 100 : 0;
+    // Soft notes are darker by filter.velocity; vary.tone moves the cutoff either way.
+    this.cutoffOffset = (vary.tone > 0 ? (chance(seed, 13) * 2 - 1) * vary.tone : 0) - patch.filter.velocity * (1 - v);
+    const stretch = vary.time > 0 ? pow(2, (chance(seed, 14) * 2 - 1) * vary.time) : 1;
     this.age = 0;
     this.gate = Math.max(1, gateFrames);
     this.env = 0; this.stage = 0;
     this.attackInc = 1 / (Math.max(patch.amp.attack, 0.001) * sr);
-    this.decayCoef = exp(-4.6 / (patch.amp.decay * sr));
-    this.releaseCoef = exp(-6.9 / (patch.amp.release * sr));
+    this.decayCoef = exp(-4.6 / (patch.amp.decay * stretch * sr));
+    this.releaseCoef = exp(-6.9 / (patch.amp.release * stretch * sr));
     this.sustain = patch.amp.sustain;
-    // Fixed start phases keep renders reproducible; noise is seeded per note.
-    this.phase1 = 0; this.phase2 = 0;
+    // Oscillators start at phase 0 unless vary.phase spreads their start; noise is seeded per note.
+    this.phase1 = vary.phase > 0 ? chance(seed, 15) * vary.phase : 0;
+    this.phase2 = vary.phase > 0 ? chance(seed, 16) * vary.phase : 0;
+    this.unison = Math.min(MAX_UNISON, Math.max(1, unison.voices));
+    if (this.unison > 1) {
+      this.unisonGain = 1 / Math.sqrt(this.unison);
+      for (let copy = 0; copy < this.unison; copy++) {
+        // Spread evenly from -detune to +detune cents; seeded phases keep the copies from starting as one spike.
+        this.unisonRatio[copy] = pow(2, unison.detune * (2 * copy / (this.unison - 1) - 1) / 1200);
+        this.unisonPhase1[copy] = chance(seed, 20 + copy);
+        this.unisonPhase2[copy] = chance(seed, 40 + copy);
+      }
+    }
     this.noise1 = (seed | 1) >>> 0; this.noise2 = (mixSeed(seed, 2) | 1) >>> 0;
     this.pink1a = this.pink1b = this.pink1c = this.pink2a = this.pink2b = this.pink2c = 0;
     this.lfsr1 = 1; this.lfsr2 = 1; this.lfsrPhase1 = 0; this.lfsrPhase2 = 0; this.lfsrOut1 = 1; this.lfsrOut2 = 1;
@@ -183,7 +220,7 @@ export class Voice {
       }
     }
     // Pitch in semitones
-    let semis = this.basePitch(ageFrames) + lfo.pitch * lfoValue + this.mod.pitch;
+    let semis = this.basePitch(ageFrames) + lfo.pitch * lfoValue + this.mod.pitch + this.varyPitch;
     if (this.bend !== 0) semis += this.bend * Math.min(1, Math.max(0, ageFrames - this.bendStart) / Math.max(1, this.gate - this.bendStart));
     if (this.vib > 0) semis += this.vib * Math.min(1, t / VIBRATO_FADE) * sin(TAU * VIBRATO_HZ * t);
     if (pitchEnv.amount !== 0 || pitchEnv.target !== 0) {
@@ -211,7 +248,7 @@ export class Voice {
     if (this.filterType !== 0) {
       const filterGate = this.killed ? Math.min(this.gate, ageFrames) / sr : gateTime;
       const envelope = filter.envAmount !== 0 ? adsrLevel(filter.env, t, filterGate) : 0;
-      const offset = filter.envAmount * envelope + filter.keyTrack * (semis - 60) + lfo.cutoff * lfoValue + this.mod.cutoff;
+      const offset = filter.envAmount * envelope + filter.keyTrack * (semis - 60) + lfo.cutoff * lfoValue + this.mod.cutoff + this.cutoffOffset;
       const cutoff = Math.min(sr * 0.45, Math.max(20, filter.cutoff * pow(2, offset / 12)));
       this.targetG = tan(Math.PI * cutoff / sr);
     }
@@ -229,6 +266,9 @@ export class Voice {
     const fm = patch.fm / TAU;
     const useOsc2 = level2 > 0 || fm > 0;
     const { wave1, wave2, filterType, k, gate, attackInc, decayCoef, sustain, amplitude, table1, table2, sample1, sample2 } = this;
+    const { unison, unisonGain, unisonRatio, unisonPhase1, unisonPhase2 } = this;
+    // Osc2 is stacked only as a sounding oscillator; as an FM modulator it stays one clean wave.
+    const stack2 = unison > 1 && fm === 0 && (wave2 < 4 || wave2 === 7);
     let { age, env, stage, releaseCoef, phase1, phase2, inc1, inc2, duty1, duty2, g, ic1, ic2, tremolo, position1, position2 } = this;
     let { noise1, noise2, pink1a, pink1b, pink1c, pink2a, pink2b, pink2c, lfsr1, lfsr2, lfsrPhase1, lfsrPhase2, lfsrOut1, lfsrOut2 } = this;
     // A sample advances by its own rate: played at its root note it moves one recorded frame per recorded frame.
@@ -243,7 +283,14 @@ export class Voice {
 
       let o2 = 0;
       if (useOsc2) {
-        if (wave2 === 0) o2 = sin(TAU * phase2);
+        if (stack2) {
+          for (let copy = 0; copy < unison; copy++) {
+            const inc = inc2 * unisonRatio[copy], p = unisonPhase2[copy];
+            o2 += periodic(wave2, p, inc, duty2, table2);
+            unisonPhase2[copy] = p + inc >= 1 ? p + inc - 1 : p + inc;
+          }
+          o2 *= unisonGain;
+        } else if (wave2 === 0) o2 = sin(TAU * phase2);
         else if (wave2 === 1) o2 = 1 - 4 * Math.abs(phase2 - 0.5);
         else if (wave2 === 2) o2 = 2 * phase2 - 1 - blep(phase2, inc2);
         else if (wave2 === 3) {
@@ -298,6 +345,16 @@ export class Voice {
           o1 = index + 1 < data.length ? data[index] + (data[index + 1] - data[index]) * (position1 - index) : 0;
           position1 += inc1 * speed1;
         }
+      } else if (unison > 1) {
+        o1 = 0;
+        for (let copy = 0; copy < unison; copy++) {
+          const inc = inc1 * unisonRatio[copy];
+          let p = unisonPhase1[copy];
+          unisonPhase1[copy] = p + inc >= 1 ? p + inc - 1 : p + inc;
+          if (fm > 0) { p += fm * o2; p -= Math.floor(p); }
+          o1 += periodic(wave1, p, inc, duty1, table1);
+        }
+        o1 *= unisonGain;
       } else {
         let p = phase1;
         if (fm > 0) { p += fm * o2; p -= Math.floor(p); }
@@ -355,7 +412,7 @@ export interface ChannelSettings {
 
 const tableOf = (values: number[]) => values.length ? Float32Array.from(values) : NO_TABLE;
 
-/** The voices of one patch plus its output section: drive, bit reduction, phaser, chorus, gain, pan and sends. */
+/** The voices of one patch plus its output section: body, drive, bit reduction, tone, phaser, chorus, gain, pan and sends. */
 export class Channel {
   private readonly voices: Voice[];
   private readonly patch: Patch;
@@ -368,6 +425,12 @@ export class Channel {
   private readonly wetR = new Float32Array(QUANTUM);
   private readonly chorus: Chorus | null;
   private readonly phaser: Phaser | null;
+  private readonly body: Body | null;
+  /** The oversampled drive types; the soft drive runs in place without it. */
+  private readonly shaper: Drive | null;
+  private readonly tone: Tone | null;
+  /** Frames the output section rings on after the last voice ended. */
+  private readonly tailFrames: number;
   private readonly gainL: number;
   private readonly gainR: number;
   private readonly sendReverb: number;
@@ -392,6 +455,12 @@ export class Channel {
     this.voices = Array.from({ length: this.polyphony + 2 }, () => new Voice(sampleRate));
     this.chorus = settings.patch.fx.chorus > 0 ? new Chorus(sampleRate, settings.patch.fx.chorus) : null;
     this.phaser = settings.patch.fx.phaser > 0 ? new Phaser(sampleRate, settings.patch.fx.phaser, settings.patch.fx.phaserRate) : null;
+    const { fx, body } = settings.patch;
+    this.body = body.mix > 0 ? new Body(sampleRate, body) : null;
+    this.shaper = fx.drive > 0 && fx.driveType !== 'soft' ? new Drive(sampleRate, fx.driveType, fx.drive) : null;
+    this.tone = fx.tone < 20000 ? new Tone(sampleRate, fx.tone) : null;
+    this.tailFrames = Math.max(this.chorus?.tail ?? 0, this.phaser ? Math.ceil(0.01 * sampleRate) : 0, this.body?.tail ?? 0)
+      + (this.shaper ? OVERSAMPLE_LATENCY : 0) + (this.tone ? Math.ceil(4 * sampleRate / fx.tone) : 0);
     const gain = dbToGain(settings.patch.gain + settings.gain);
     const angle = (Math.min(1, Math.max(-1, settings.pan)) + 1) * Math.PI / 4;
     // Equal-power pan, scaled so the centre position keeps unity gain per side.
@@ -416,7 +485,7 @@ export class Channel {
       // A glide continues the most recent sounding note instead of starting a new one.
       let latest: Voice | null = null;
       for (const voice of voices) if (voice.active && !voice.killed && (!latest || voice.order > latest.order)) latest = voice;
-      if (latest) { latest.legato(pitch, gateFrames, glideFrames, articulation); this.lastPitch = pitch; return; }
+      if (latest) { latest.legato(pitch, gateFrames, glideFrames, articulation); this.body?.tune(pitch); this.lastPitch = pitch; return; }
     }
     let sounding = 0; let oldest: Voice | null = null; let free: Voice | null = null; let oldestKilled: Voice | null = null;
     for (const voice of voices) {
@@ -428,6 +497,7 @@ export class Channel {
     if (sounding >= this.polyphony && oldest) oldest.kill();
     const voice = free ?? oldestKilled ?? oldest!;
     const order = ++this.noteCount;
+    this.body?.tune(pitch);
     voice.start(this.patch, pitch, velocity, gateFrames, mixSeed(this.seed, order), order, articulation ? { ...this.sources, articulation } : this.sources);
     // Nothing sounds any more: the glide starts from the last note played.
     if (articulation?.glide && glideFrames > 0 && this.lastPitch !== null && this.lastPitch !== pitch) voice.slideFrom(this.lastPitch, glideFrames);
@@ -453,11 +523,13 @@ export class Channel {
     if (!sounding) {
       if (this.tail <= 0) return;
       this.tail -= count;
-    } else if (this.chorus || this.phaser) this.tail = Math.max(this.chorus?.tail ?? 0, this.phaser ? Math.ceil(0.01 * this.sampleRate) : 0);
+    } else if (this.tailFrames > 0) this.tail = this.tailFrames;
     mono.fill(0, 0, count);
     if (sounding) for (const voice of voices) if (voice.active) voice.render(mono, count);
 
-    if (this.patch.fx.drive > 0) drive(mono, count, this.patch.fx.drive);
+    this.body?.process(mono, count);
+    if (this.shaper) this.shaper.process(mono, count);
+    else if (this.patch.fx.drive > 0) drive(mono, count, this.patch.fx.drive);
     if (this.crushLevels) { const levels = this.crushLevels; for (let i = 0; i < count; i++) mono[i] = Math.round(mono[i] * levels) / levels; }
     if (this.downsample > 1) {
       let { holdCount, holdValue } = this;
@@ -467,6 +539,7 @@ export class Channel {
       }
       this.holdCount = holdCount; this.holdValue = holdValue;
     }
+    this.tone?.process(mono, count);
     this.phaser?.process(mono, count);
 
     const { gainL, gainR, sendReverb, sendDelay } = this;

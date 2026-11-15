@@ -5,9 +5,10 @@ import type { DrumKit, Master, Patch, PresetCatalog, PresetInfo, ProfilePreset, 
 
 export const DEFAULT_MASTER: Master = {
   gain: 0,
-  reverb: { size: 0.5, damp: 0.5, level: 0.35 },
+  reverb: { size: 0.5, damp: 0.5, level: 0.35, type: 'hall', predelay: 0 },
   delay: { time: 0.25, feedback: 0.35, level: 0.3 },
   limiter: true,
+  clip: 0,
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -43,6 +44,11 @@ export const PROFILE_PRESETS: Record<ProfilePreset, SoundProfile> = {
     loudness: { musicLufs: -18, sfxPeakDb: -6 },
     defaults: { bpm: 80, key: { tonic: 'D', scale: 'dorian' }, timeSignature: [4, 4] },
     direction: 'Lo-fi and cosy: soft electric piano, round bass, dusty drums with swing, reduced highs.',
+  }),
+  techno: profile('techno', {
+    loudness: { musicLufs: -9, sfxPeakDb: -1 },
+    defaults: { bpm: 150, key: { tonic: 'F', scale: 'minor' }, timeSignature: [4, 4] },
+    direction: 'Hard techno and rave: a distorted kick on every beat with a rolling rumble under it, off-beat hats and rides, acid lines, hoover and stab riffs. Short dark reverb, everything pumps against the kick, the master is clipped loud.',
   }),
   custom: profile('custom', {}),
 };
@@ -112,6 +118,27 @@ export const INSTRUMENTS: InstrumentPreset[] = [
     filter: { type: 'lp', cutoff: 900, resonance: 0.25, envAmount: 42, keyTrack: 0.5, env: { attack: 0.001, decay: 0.14, sustain: 0, release: 0.12 } },
     amp: { attack: 0.001, decay: 0.3, sustain: 0, release: 0.2 }, gain: -8,
   }),
+  instrument('supersaw', 'lead', 'Seven detuned saws with chorus: the wide, bright wall of trance and rave leads and chords.', {
+    osc1: { wave: 'saw', level: 0.7 }, osc2: { wave: 'saw', level: 0.35, semi: 12 }, unison: { voices: 7, detune: 28 },
+    filter: { type: 'lp', cutoff: 5200, resonance: 0.1, envAmount: 14, keyTrack: 0.5, env: { attack: 0.003, decay: 0.3, sustain: 0.5, release: 0.25 } },
+    amp: { attack: 0.004, decay: 0.3, sustain: 0.85, release: 0.22 }, fx: { chorus: 0.35 }, gain: -11,
+  }),
+  instrument('hoover', 'lead', 'The rave hoover: stacked saws over a pulse an octave below whose width keeps moving, a pitch that swoops into every note, chorus and tube drive. Write slides as glides (~) and keep it to one voice.', {
+    osc1: { wave: 'saw', level: 0.7 }, osc2: { wave: 'square', level: 0.55, semi: -12, duty: 0.3 }, unison: { voices: 5, detune: 34 }, glide: 0.11,
+    pitchEnv: { amount: -5, time: 0.09, curve: 1 }, lfo: { shape: 'triangle', rate: 4.5, duty: 0.22, pitch: 0.12 },
+    filter: { type: 'lp', cutoff: 3400, resonance: 0.25, envAmount: 10, keyTrack: 0.4, env: { attack: 0.01, decay: 0.4, sustain: 0.6, release: 0.2 } },
+    amp: { attack: 0.004, decay: 0.2, sustain: 0.9, release: 0.14 }, fx: { drive: 0.22, driveType: 'tube', tone: 9000, chorus: 0.7 }, gain: -16,
+  }),
+  instrument('rave-stab', 'lead', 'Short, bright chord stab of stacked saws with a filter that snaps shut and tube drive: write it as minor chords on off-beats for the rave and hardcore stab riff.', {
+    osc1: { wave: 'saw', level: 0.7 }, osc2: { wave: 'saw', level: 0.5, semi: 12, detune: 9 }, unison: { voices: 3, detune: 22 },
+    filter: { type: 'lp', cutoff: 1100, resonance: 0.3, envAmount: 42, keyTrack: 0.4, env: { attack: 0.001, decay: 0.16, sustain: 0.12, release: 0.1 } },
+    amp: { attack: 0.001, decay: 0.22, sustain: 0.3, release: 0.1 }, fx: { drive: 0.25, driveType: 'tube', tone: 9500, chorus: 0.3 }, gain: -14,
+  }),
+  instrument('acid-screech', 'lead', '303 square pushed into hard clipping with the filter almost whistling: the screaming acid lead of hard techno. Slides (~) glide, accents (@120) open the filter further.', {
+    osc1: { wave: 'square', level: 0.9, duty: 0.5 }, glide: 0.05,
+    filter: { type: 'lp', cutoff: 520, resonance: 0.9, envAmount: 50, keyTrack: 0.4, velocity: 14, env: { attack: 0.001, decay: 0.2, sustain: 0.15, release: 0.08 } },
+    amp: { attack: 0.002, decay: 0.3, sustain: 0.7, release: 0.05 }, fx: { drive: 0.6, driveType: 'hard', tone: 7500 }, gain: -17,
+  }),
   // bass
   instrument('sub-bass', 'bass', 'Pure sine sub bass; carries the low end without masking anything.', {
     osc1: { wave: 'sine', level: 1 }, amp: { attack: 0.004, decay: 0.1, sustain: 0.9, release: 0.08 }, gain: -6,
@@ -135,6 +162,16 @@ export const INSTRUMENTS: InstrumentPreset[] = [
     filter: { type: 'lp', cutoff: 260, resonance: 0.8, envAmount: 44, keyTrack: 0.3, env: { attack: 0.001, decay: 0.24, sustain: 0.08, release: 0.1 } },
     amp: { attack: 0.002, decay: 0.4, sustain: 0.75, release: 0.05 }, fx: { drive: 0.35 }, gain: -13,
   }),
+  instrument('reese-bass', 'bass', 'Two saw pairs detuned against each other under a slowly moving low-pass: the growling, phasing reese bass of jungle, drum and bass and dark techno.', {
+    osc1: { wave: 'saw', level: 0.7, detune: -16 }, osc2: { wave: 'saw', level: 0.7, detune: 16 }, unison: { voices: 2, detune: 9 },
+    filter: { type: 'lp', cutoff: 520, resonance: 0.2, envAmount: 6, keyTrack: 0.3, env: { attack: 0.01, decay: 0.3, sustain: 0.6, release: 0.15 } },
+    lfo: { shape: 'sine', rate: 0.25, cutoff: 7 }, amp: { attack: 0.004, decay: 0.2, sustain: 0.9, release: 0.1 }, fx: { drive: 0.3, driveType: 'tube', tone: 4500 }, gain: -12,
+  }),
+  instrument('rumble-bass', 'bass', 'The rumble under a hard-techno kick: a sub and low noise clipped hard and low-passed until only a growl is left. Play it in rolling sixteenths between the kicks (find_idioms bass-rumble) on a low root and duck it under the kick.', {
+    osc1: { wave: 'sine', level: 1 }, osc2: { wave: 'pink', level: 0.6 },
+    filter: { type: 'lp', cutoff: 170, resonance: 0.25, keyTrack: 0.2 }, lfo: { shape: 'random', rate: 17, amp: 0.25 },
+    amp: { attack: 0.006, decay: 0.16, sustain: 0.55, release: 0.09 }, fx: { drive: 0.75, driveType: 'hard', tone: 190 }, vary: { level: 2, time: 0.15 }, gain: -12,
+  }),
   // keys
   instrument('e-piano', 'keys', 'FM electric piano: soft bell attack over a warm tone.', {
     osc1: { wave: 'sine', level: 1 }, osc2: { wave: 'sine', level: 0, semi: 24 }, fm: 0.9,
@@ -152,6 +189,22 @@ export const INSTRUMENTS: InstrumentPreset[] = [
   instrument('marimba', 'keys', 'Short mellow mallet: triangle with a quick decay.', {
     osc1: { wave: 'triangle', level: 0.9 }, osc2: { wave: 'sine', level: 0.3, semi: 24 },
     amp: { attack: 0.001, decay: 0.28, sustain: 0, release: 0.2 }, gain: -6,
+  }),
+  instrument('kalimba', 'keys', 'Thumb piano: a metal tine with one high overtone, ringing in a small wooden box. Every note comes out a little different in pitch, level and brightness, and soft notes are darker.', {
+    osc1: { wave: 'sine', level: 1 }, osc2: { wave: 'sine', level: 0, semi: 31, detune: 20 }, fm: 0.5,
+    filter: { type: 'lp', cutoff: 5200, resonance: 0.05, keyTrack: 0.5, velocity: 20 },
+    amp: { attack: 0.001, decay: 0.55, sustain: 0, release: 0.4 }, body: { material: 'wood', mix: 0.4, freq: 330, decay: 0.16, tone: 0.45 },
+    vary: { pitch: 5, level: 2.5, tone: 4, time: 0.15 }, gain: -3,
+  }),
+  instrument('plucked-string', 'keys', 'A plucked string: a short burst of noise sets a string resonator ringing at the note, like a harp or nylon guitar. The string follows one note at a time, so write single lines (polyphony 1); hard notes are brighter.', {
+    osc1: { wave: 'noise', level: 1 }, filter: { type: 'lp', cutoff: 3200, resonance: 0.1, velocity: 24 },
+    amp: { attack: 0, decay: 0.015, sustain: 0, release: 0.01 }, body: { material: 'string', mix: 1, freq: 261.63, decay: 1.6, tone: 0.6, keyTrack: 1 },
+    vary: { level: 2, tone: 5 }, gain: 10,
+  }),
+  instrument('glass-chime', 'keys', 'A struck glass bar: a soft click sets glass partials ringing at the note, clear and long. It follows one note at a time, so write single lines; for sparkling melodies, pickups and music boxes.', {
+    osc1: { wave: 'noise', level: 0.8 }, osc2: { wave: 'sine', level: 0.5 }, filter: { type: 'lp', cutoff: 6000, resonance: 0.1, velocity: 18 },
+    amp: { attack: 0, decay: 0.008, sustain: 0, release: 0.008 }, body: { material: 'glass', mix: 0.95, freq: 261.63, decay: 2.2, tone: 0.5, keyTrack: 1 },
+    vary: { level: 2, tone: 4 }, gain: 2,
   }),
   // pads
   instrument('warm-pad', 'pad', 'Slow detuned saws under a low-pass with chorus: wide, warm background pad.', {
@@ -236,21 +289,54 @@ export const DRUM_KITS: KitPreset[] = [
     { id: 'cowbell', name: 'Cowbell', midi: 56, pitch: 73, length: 0.05, patch: { osc1: { wave: 'square', level: 0.6 }, osc2: { wave: 'square', level: 0.6, semi: 7, detune: -20 }, filter: { type: 'bp', cutoff: 1200, resonance: 0.35 }, amp: hit(0.25, 0.1), gain: -6 } },
     { id: 'shaker', name: 'Shaker', midi: 70, pitch: 60, length: 0.02, patch: { osc1: { wave: 'noise', level: 0.9 }, filter: { type: 'hp', cutoff: 6000 }, amp: { attack: 0.004, decay: 0.035, sustain: 0, release: 0.02 }, gain: -11 } },
   ]),
-  kit('acoustic', 'Synthesized acoustic kit: round kick with a beater click, wiry snare, woody toms with a stick attack, bright hats and cymbals.', [
+  kit('acoustic', 'Synthesized acoustic kit: round kick with a beater click, wiry snare over a ringing shell, toms with a drum head tuned to their note and a stick attack, bright hats and cymbals. No two hits are the same: level, tone and length differ a little, and soft hits are duller.', [
     // The filter opens for 20 ms on each hit: the noise and the upper harmonics form the beater click.
-    { id: 'kick', name: 'Kick', midi: 36, pitch: 38, length: 0.08, patch: { osc1: { wave: 'sine', level: 1 }, osc2: { wave: 'noise', level: 0.25 }, pitchEnv: { amount: 10, time: 0.035 }, filter: { type: 'lp', cutoff: 180, resonance: 0.1, envAmount: 52, env: { attack: 0, decay: 0.02, sustain: 0, release: 0.02 } }, amp: hit(0.28, 0.1), fx: { drive: 0.1 }, gain: -2 } },
-    { id: 'snare', name: 'Snare', midi: 38, pitch: 55, length: 0.08, patch: { osc1: { wave: 'triangle', level: 0.5 }, osc2: { wave: 'noise', level: 0.9 }, pitchEnv: { amount: 4, time: 0.03 }, filter: { type: 'hp', cutoff: 220, resonance: 0.05 }, amp: hit(0.24, 0.12), fx: { drive: 0.15 }, gain: -6 } },
-    { id: 'clap', name: 'Clap', midi: 39, pitch: 60, length: 0.06, patch: { osc1: { wave: 'noise', level: 0.9 }, filter: { type: 'bp', cutoff: 1400, resonance: 0.25 }, seq: { volume: [0.6, 0.15, 0.8, 0.2, 1], rate: 70 }, amp: hit(0.22, 0.1), gain: -1 } },
-    { id: 'rim', name: 'Rimshot', midi: 37, pitch: 76, length: 0.02, patch: { osc1: { wave: 'triangle', level: 0.8 }, osc2: { wave: 'noise', level: 0.3 }, filter: { type: 'bp', cutoff: 1000, resonance: 0.3 }, amp: hit(0.04, 0.02), gain: -2 } },
-    { id: 'hat', name: 'Closed hat', midi: 42, pitch: 100, length: 0.02, choke: 'openhat', patch: { osc1: { wave: 'noise', level: 0.8 }, osc2: { wave: 'square', level: 0.25 }, filter: { type: 'hp', cutoff: 8500, resonance: 0.1 }, amp: hit(0.05, 0.03), gain: -8 } },
-    { id: 'openhat', name: 'Open hat', midi: 46, pitch: 100, length: 0.2, patch: { osc1: { wave: 'noise', level: 0.8 }, osc2: { wave: 'square', level: 0.25 }, filter: { type: 'hp', cutoff: 7500, resonance: 0.1 }, amp: hit(0.5, 0.2), gain: -10 } },
-    { id: 'tom-low', name: 'Low tom', midi: 45, pitch: 41, length: 0.1, pan: -0.3, patch: { osc1: { wave: 'sine', level: 1 }, osc2: { wave: 'noise', level: 0.12 }, pitchEnv: { amount: 4, time: 0.15, curve: 1.5 }, filter: { type: 'lp', cutoff: 400, envAmount: 40, env: { attack: 0, decay: 0.03, sustain: 0, release: 0.03 } }, amp: hit(0.4, 0.15), gain: -4 } },
-    { id: 'tom-mid', name: 'Mid tom', midi: 47, pitch: 45, length: 0.1, patch: { osc1: { wave: 'sine', level: 1 }, osc2: { wave: 'noise', level: 0.12 }, pitchEnv: { amount: 4, time: 0.14, curve: 1.5 }, filter: { type: 'lp', cutoff: 450, envAmount: 40, env: { attack: 0, decay: 0.03, sustain: 0, release: 0.03 } }, amp: hit(0.35, 0.14), gain: -4 } },
-    { id: 'tom-high', name: 'High tom', midi: 50, pitch: 50, length: 0.1, pan: 0.3, patch: { osc1: { wave: 'sine', level: 1 }, osc2: { wave: 'noise', level: 0.12 }, pitchEnv: { amount: 4, time: 0.12, curve: 1.5 }, filter: { type: 'lp', cutoff: 550, envAmount: 40, env: { attack: 0, decay: 0.03, sustain: 0, release: 0.03 } }, amp: hit(0.3, 0.12), gain: -4 } },
-    { id: 'crash', name: 'Crash', midi: 49, pitch: 94, length: 0.3, patch: { osc1: { wave: 'noise', level: 0.8 }, osc2: { wave: 'square', level: 0.3 }, filter: { type: 'hp', cutoff: 3500, resonance: 0.1 }, amp: hit(1.8, 0.8), gain: -10 } },
-    { id: 'ride', name: 'Ride', midi: 51, pitch: 94, length: 0.1, patch: { osc1: { wave: 'noise', level: 0.5 }, osc2: { wave: 'square', level: 0.4 }, filter: { type: 'hp', cutoff: 3000, resonance: 0.2 }, amp: hit(0.9, 0.35), gain: -12 } },
-    { id: 'cowbell', name: 'Cowbell', midi: 56, pitch: 77, length: 0.05, patch: { osc1: { wave: 'square', level: 0.6 }, osc2: { wave: 'square', level: 0.5, semi: 7, detune: -20 }, filter: { type: 'bp', cutoff: 1100, resonance: 0.5 }, amp: hit(0.22, 0.1), gain: -8 } },
-    { id: 'shaker', name: 'Shaker', midi: 70, pitch: 60, length: 0.03, patch: { osc1: { wave: 'noise', level: 0.9 }, filter: { type: 'hp', cutoff: 6500 }, amp: { attack: 0.015, decay: 0.07, sustain: 0, release: 0.03 }, gain: -11 } },
+    { id: 'kick', name: 'Kick', midi: 36, pitch: 38, length: 0.08, patch: { osc1: { wave: 'sine', level: 1 }, osc2: { wave: 'noise', level: 0.25 }, pitchEnv: { amount: 10, time: 0.035 }, filter: { type: 'lp', cutoff: 180, resonance: 0.1, envAmount: 52, velocity: 10, env: { attack: 0, decay: 0.02, sustain: 0, release: 0.02 } }, amp: hit(0.28, 0.1), fx: { drive: 0.1 }, vary: { pitch: 4, level: 1.5, tone: 2 }, gain: -2 } },
+    // The shell: a drum head that the stroke sets ringing under the wires.
+    { id: 'snare', name: 'Snare', midi: 38, pitch: 55, length: 0.08, patch: { osc1: { wave: 'triangle', level: 0.5 }, osc2: { wave: 'noise', level: 0.9 }, pitchEnv: { amount: 4, time: 0.03 }, filter: { type: 'hp', cutoff: 220, resonance: 0.05 }, amp: hit(0.24, 0.12), body: { material: 'skin', mix: 0.15, freq: 330, decay: 0.09, tone: 0.75 }, fx: { drive: 0.15 }, vary: { pitch: 5, level: 2, time: 0.12 }, gain: -5 } },
+    { id: 'clap', name: 'Clap', midi: 39, pitch: 60, length: 0.06, patch: { osc1: { wave: 'noise', level: 0.9 }, filter: { type: 'bp', cutoff: 1400, resonance: 0.25 }, seq: { volume: [0.6, 0.15, 0.8, 0.2, 1], rate: 70 }, amp: hit(0.22, 0.1), vary: { level: 2, tone: 2, time: 0.15 }, gain: 0 } },
+    { id: 'rim', name: 'Rimshot', midi: 37, pitch: 76, length: 0.02, patch: { osc1: { wave: 'triangle', level: 0.8 }, osc2: { wave: 'noise', level: 0.3 }, filter: { type: 'bp', cutoff: 1000, resonance: 0.3 }, amp: hit(0.04, 0.02), body: { material: 'wood', mix: 0.5, freq: 880, decay: 0.05, tone: 0.6 }, vary: { level: 2, tone: 2 }, gain: -5 } },
+    { id: 'hat', name: 'Closed hat', midi: 42, pitch: 100, length: 0.02, choke: 'openhat', patch: { osc1: { wave: 'noise', level: 0.8 }, osc2: { wave: 'square', level: 0.25 }, filter: { type: 'hp', cutoff: 8500, resonance: 0.1 }, amp: hit(0.05, 0.03), vary: { level: 2.5, tone: 2, time: 0.2 }, gain: -7 } },
+    { id: 'openhat', name: 'Open hat', midi: 46, pitch: 100, length: 0.2, patch: { osc1: { wave: 'noise', level: 0.8 }, osc2: { wave: 'square', level: 0.25 }, filter: { type: 'hp', cutoff: 7500, resonance: 0.1 }, amp: hit(0.5, 0.2), vary: { level: 2, tone: 2, time: 0.1 }, gain: -9 } },
+    // The head is tuned to the tom's note (key tracking 1 from C4), so the three toms differ in pitch only.
+    { id: 'tom-low', name: 'Low tom', midi: 45, pitch: 41, length: 0.1, pan: -0.3, patch: { osc1: { wave: 'sine', level: 1 }, osc2: { wave: 'noise', level: 0.12 }, pitchEnv: { amount: 4, time: 0.15, curve: 1.5 }, filter: { type: 'lp', cutoff: 400, envAmount: 40, velocity: 10, env: { attack: 0, decay: 0.03, sustain: 0, release: 0.03 } }, amp: hit(0.4, 0.15), body: { material: 'skin', mix: 0.18, freq: 261.63, decay: 0.3, tone: 0.6, keyTrack: 1 }, vary: { pitch: 6, level: 2, tone: 2 }, gain: -5 } },
+    { id: 'tom-mid', name: 'Mid tom', midi: 47, pitch: 45, length: 0.1, patch: { osc1: { wave: 'sine', level: 1 }, osc2: { wave: 'noise', level: 0.12 }, pitchEnv: { amount: 4, time: 0.14, curve: 1.5 }, filter: { type: 'lp', cutoff: 450, envAmount: 40, velocity: 10, env: { attack: 0, decay: 0.03, sustain: 0, release: 0.03 } }, amp: hit(0.35, 0.14), body: { material: 'skin', mix: 0.18, freq: 261.63, decay: 0.27, tone: 0.6, keyTrack: 1 }, vary: { pitch: 6, level: 2, tone: 2 }, gain: -5 } },
+    { id: 'tom-high', name: 'High tom', midi: 50, pitch: 50, length: 0.1, pan: 0.3, patch: { osc1: { wave: 'sine', level: 1 }, osc2: { wave: 'noise', level: 0.12 }, pitchEnv: { amount: 4, time: 0.12, curve: 1.5 }, filter: { type: 'lp', cutoff: 550, envAmount: 40, velocity: 10, env: { attack: 0, decay: 0.03, sustain: 0, release: 0.03 } }, amp: hit(0.3, 0.12), body: { material: 'skin', mix: 0.18, freq: 261.63, decay: 0.24, tone: 0.6, keyTrack: 1 }, vary: { pitch: 6, level: 2, tone: 2 }, gain: -5 } },
+    { id: 'crash', name: 'Crash', midi: 49, pitch: 94, length: 0.3, patch: { osc1: { wave: 'noise', level: 0.8 }, osc2: { wave: 'square', level: 0.3 }, filter: { type: 'hp', cutoff: 3500, resonance: 0.1 }, amp: hit(1.8, 0.8), vary: { level: 2, time: 0.1 }, gain: -9 } },
+    { id: 'ride', name: 'Ride', midi: 51, pitch: 94, length: 0.1, patch: { osc1: { wave: 'noise', level: 0.5 }, osc2: { wave: 'square', level: 0.4 }, filter: { type: 'hp', cutoff: 3000, resonance: 0.2 }, amp: hit(0.9, 0.35), vary: { level: 2, tone: 2 }, gain: -11 } },
+    { id: 'cowbell', name: 'Cowbell', midi: 56, pitch: 77, length: 0.05, patch: { osc1: { wave: 'square', level: 0.6 }, osc2: { wave: 'square', level: 0.5, semi: 7, detune: -20 }, filter: { type: 'bp', cutoff: 1100, resonance: 0.5 }, amp: hit(0.22, 0.1), body: { material: 'metal', mix: 0.35, freq: 587, decay: 0.2, tone: 0.6 }, vary: { level: 2 }, gain: -3 } },
+    { id: 'shaker', name: 'Shaker', midi: 70, pitch: 60, length: 0.03, patch: { osc1: { wave: 'noise', level: 0.9 }, filter: { type: 'hp', cutoff: 6500 }, amp: { attack: 0.015, decay: 0.07, sustain: 0, release: 0.03 }, vary: { level: 3, tone: 2, time: 0.25 }, gain: -10 } },
+  ]),
+  kit('909', 'TR-909 style, the drum machine of house and techno: a punchy kick with a click, a snare of tone and noise, a wide clap, bright metallic hats, ride and crash, lightly driven toms.', [
+    { id: 'kick', name: 'Kick', midi: 36, pitch: 33, length: 0.22, patch: { osc1: { wave: 'sine', level: 1 }, osc2: { wave: 'noise', level: 0.2 }, pitchEnv: { amount: 30, time: 0.045, curve: 3 }, filter: { type: 'lp', cutoff: 220, resonance: 0.1, envAmount: 54, env: { attack: 0, decay: 0.012, sustain: 0, release: 0.012 } }, amp: hit(0.34, 0.12), fx: { drive: 0.3, driveType: 'tube' }, gain: -3 } },
+    { id: 'snare', name: 'Snare', midi: 38, pitch: 55, length: 0.06, patch: { osc1: { wave: 'triangle', level: 0.7 }, osc2: { wave: 'noise', level: 0.8 }, pitchEnv: { amount: 7, time: 0.02 }, filter: { type: 'hp', cutoff: 230, resonance: 0.1 }, amp: hit(0.19, 0.09), fx: { drive: 0.2, driveType: 'tube' }, vary: { level: 1, tone: 2 }, gain: -8 } },
+    { id: 'clap', name: 'Clap', midi: 39, pitch: 60, length: 0.07, patch: { osc1: { wave: 'noise', level: 0.9 }, filter: { type: 'bp', cutoff: 1250, resonance: 0.3 }, seq: { volume: [0.6, 0.1, 0.8, 0.1, 0.9, 0.15, 1], rate: 110 }, amp: hit(0.34, 0.14), gain: 3 } },
+    { id: 'rim', name: 'Rimshot', midi: 37, pitch: 84, length: 0.02, patch: { osc1: { wave: 'triangle', level: 0.8 }, osc2: { wave: 'square', level: 0.35, semi: 7, detune: 20 }, filter: { type: 'bp', cutoff: 1900, resonance: 0.4 }, amp: hit(0.028, 0.02), fx: { drive: 0.2, driveType: 'tube' }, gain: -7 } },
+    { id: 'hat', name: 'Closed hat', midi: 42, pitch: 92, length: 0.02, choke: 'openhat', patch: { osc1: { wave: 'noise', level: 0.8 }, osc2: { wave: 'square', level: 0.45, semi: 7, detune: 31 }, fm: 3, filter: { type: 'hp', cutoff: 7000, resonance: 0.15 }, amp: hit(0.04, 0.02), fx: { bits: 10 }, vary: { level: 1.5, time: 0.1 }, gain: -8 } },
+    { id: 'openhat', name: 'Open hat', midi: 46, pitch: 92, length: 0.14, patch: { osc1: { wave: 'noise', level: 0.8 }, osc2: { wave: 'square', level: 0.45, semi: 7, detune: 31 }, fm: 3, filter: { type: 'hp', cutoff: 6500, resonance: 0.15 }, amp: hit(0.36, 0.14), fx: { bits: 10 }, gain: -10 } },
+    { id: 'tom-low', name: 'Low tom', midi: 45, pitch: 40, length: 0.1, pan: -0.3, patch: { osc1: { wave: 'sine', level: 1 }, osc2: { wave: 'noise', level: 0.08 }, pitchEnv: { amount: 9, time: 0.08 }, amp: hit(0.36, 0.14), fx: { drive: 0.2, driveType: 'tube' }, gain: -7 } },
+    { id: 'tom-mid', name: 'Mid tom', midi: 47, pitch: 45, length: 0.1, patch: { osc1: { wave: 'sine', level: 1 }, osc2: { wave: 'noise', level: 0.08 }, pitchEnv: { amount: 9, time: 0.075 }, amp: hit(0.32, 0.13), fx: { drive: 0.2, driveType: 'tube' }, gain: -7 } },
+    { id: 'tom-high', name: 'High tom', midi: 50, pitch: 50, length: 0.1, pan: 0.3, patch: { osc1: { wave: 'sine', level: 1 }, osc2: { wave: 'noise', level: 0.08 }, pitchEnv: { amount: 9, time: 0.07 }, amp: hit(0.28, 0.12), fx: { drive: 0.2, driveType: 'tube' }, gain: -7 } },
+    { id: 'crash', name: 'Crash', midi: 49, pitch: 90, length: 0.3, patch: { osc1: { wave: 'noise', level: 0.7 }, osc2: { wave: 'square', level: 0.5, semi: 5, detune: 37 }, fm: 2.5, filter: { type: 'hp', cutoff: 5000, resonance: 0.1 }, amp: hit(1.6, 0.8), fx: { bits: 10 }, gain: -11 } },
+    { id: 'ride', name: 'Ride', midi: 51, pitch: 95, length: 0.1, patch: { osc1: { wave: 'square', level: 0.6 }, osc2: { wave: 'square', level: 0.5, semi: 5, detune: -27 }, fm: 2, filter: { type: 'hp', cutoff: 6000, resonance: 0.25 }, amp: hit(0.7, 0.3), fx: { bits: 10 }, vary: { level: 1.5 }, gain: -12 } },
+    { id: 'cowbell', name: 'Cowbell', midi: 56, pitch: 73, length: 0.05, patch: { osc1: { wave: 'square', level: 0.6 }, osc2: { wave: 'square', level: 0.6, semi: 7, detune: -20 }, filter: { type: 'bp', cutoff: 1300, resonance: 0.35 }, amp: hit(0.22, 0.1), gain: -7 } },
+    { id: 'shaker', name: 'Shaker', midi: 70, pitch: 60, length: 0.02, patch: { osc1: { wave: 'noise', level: 0.9 }, filter: { type: 'hp', cutoff: 6500 }, amp: { attack: 0.004, decay: 0.04, sustain: 0, release: 0.02 }, vary: { level: 2, time: 0.2 }, gain: -11 } },
+  ]),
+  // The kick holds its level while the clipper is saturated and only then falls: the long, square body of the genre.
+  kit('techno', 'Hard-techno kit: a long kick clipped into a square body, a clipped snare and clap, sharp bright hats and ride, distorted toms for rolling percussion and a metal clank on the cowbell lane. Put the kick on a track of its own so the rest can duck under it.', [
+    { id: 'kick', name: 'Kick', midi: 36, pitch: 31, length: 0.25, patch: { osc1: { wave: 'sine', level: 1 }, pitchEnv: { amount: 42, time: 0.06, curve: 3 }, amp: { attack: 0, decay: 0.42, sustain: 0, release: 0.14 }, fx: { drive: 0.85, driveType: 'hard', tone: 5200 }, gain: -5 } },
+    { id: 'snare', name: 'Snare', midi: 38, pitch: 55, length: 0.07, patch: { osc1: { wave: 'triangle', level: 0.7 }, osc2: { wave: 'noise', level: 0.9 }, pitchEnv: { amount: 9, time: 0.02 }, filter: { type: 'hp', cutoff: 210, resonance: 0.1 }, amp: hit(0.22, 0.1), fx: { drive: 0.55, driveType: 'hard', tone: 9000 }, gain: -13 } },
+    { id: 'clap', name: 'Clap', midi: 39, pitch: 60, length: 0.08, patch: { osc1: { wave: 'noise', level: 0.9 }, filter: { type: 'bp', cutoff: 1150, resonance: 0.3 }, seq: { volume: [0.6, 0.1, 0.8, 0.1, 0.9, 0.15, 1], rate: 100 }, amp: hit(0.4, 0.16), fx: { drive: 0.45, driveType: 'tube', tone: 8000 }, gain: -8 } },
+    { id: 'rim', name: 'Rimshot', midi: 37, pitch: 86, length: 0.02, patch: { osc1: { wave: 'triangle', level: 0.8 }, osc2: { wave: 'noise', level: 0.3 }, filter: { type: 'bp', cutoff: 2200, resonance: 0.4 }, amp: hit(0.03, 0.02), body: { material: 'metal', mix: 0.5, freq: 1250, decay: 0.07, tone: 0.7 }, fx: { drive: 0.4, driveType: 'hard' }, gain: -9 } },
+    { id: 'hat', name: 'Closed hat', midi: 42, pitch: 94, length: 0.02, choke: 'openhat', patch: { osc1: { wave: 'noise', level: 0.85 }, osc2: { wave: 'square', level: 0.45, semi: 7, detune: 31 }, fm: 3.5, filter: { type: 'hp', cutoff: 8000, resonance: 0.2 }, amp: hit(0.03, 0.015), fx: { bits: 9 }, vary: { level: 1.5, time: 0.1 }, gain: -8 } },
+    { id: 'openhat', name: 'Open hat', midi: 46, pitch: 94, length: 0.12, patch: { osc1: { wave: 'noise', level: 0.85 }, osc2: { wave: 'square', level: 0.45, semi: 7, detune: 31 }, fm: 3.5, filter: { type: 'hp', cutoff: 7200, resonance: 0.2 }, amp: hit(0.3, 0.1), fx: { drive: 0.25, driveType: 'tube', bits: 9 }, gain: -13 } },
+    { id: 'tom-low', name: 'Low tom', midi: 45, pitch: 38, length: 0.1, pan: -0.3, patch: { osc1: { wave: 'sine', level: 1 }, pitchEnv: { amount: 12, time: 0.06 }, amp: hit(0.3, 0.12), fx: { drive: 0.6, driveType: 'hard', tone: 3500 }, vary: { level: 1.5 }, gain: -13 } },
+    { id: 'tom-mid', name: 'Mid tom', midi: 47, pitch: 43, length: 0.1, patch: { osc1: { wave: 'sine', level: 1 }, pitchEnv: { amount: 12, time: 0.055 }, amp: hit(0.26, 0.11), fx: { drive: 0.6, driveType: 'hard', tone: 4000 }, vary: { level: 1.5 }, gain: -13 } },
+    { id: 'tom-high', name: 'High tom', midi: 50, pitch: 48, length: 0.1, pan: 0.3, patch: { osc1: { wave: 'sine', level: 1 }, pitchEnv: { amount: 12, time: 0.05 }, amp: hit(0.22, 0.1), fx: { drive: 0.6, driveType: 'hard', tone: 4500 }, vary: { level: 1.5 }, gain: -13 } },
+    { id: 'crash', name: 'Crash', midi: 49, pitch: 90, length: 0.3, patch: { osc1: { wave: 'noise', level: 0.8 }, osc2: { wave: 'square', level: 0.4, semi: 5, detune: 37 }, fm: 2.5, filter: { type: 'hp', cutoff: 4500, resonance: 0.1 }, amp: hit(1.8, 0.9), fx: { drive: 0.2, driveType: 'tube', bits: 9 }, gain: -15 } },
+    { id: 'ride', name: 'Ride', midi: 51, pitch: 97, length: 0.08, patch: { osc1: { wave: 'square', level: 0.6 }, osc2: { wave: 'square', level: 0.5, semi: 5, detune: -27 }, fm: 2.5, filter: { type: 'hp', cutoff: 6800, resonance: 0.3 }, amp: hit(0.45, 0.2), fx: { bits: 9 }, vary: { level: 1.5 }, gain: -11 } },
+    { id: 'cowbell', name: 'Clank', midi: 56, pitch: 72, length: 0.03, patch: { osc1: { wave: 'noise', level: 0.9 }, filter: { type: 'bp', cutoff: 1800, resonance: 0.3 }, amp: hit(0.02, 0.015), body: { material: 'metal', mix: 0.9, freq: 540, decay: 0.22, tone: 0.75 }, fx: { drive: 0.45, driveType: 'hard', tone: 9000 }, vary: { level: 2 }, gain: -6 } },
+    { id: 'shaker', name: 'Shaker', midi: 70, pitch: 60, length: 0.02, patch: { osc1: { wave: 'noise', level: 0.9 }, filter: { type: 'hp', cutoff: 7000 }, amp: { attack: 0.003, decay: 0.035, sustain: 0, release: 0.02 }, vary: { level: 2, time: 0.2 }, gain: -11 } },
   ]),
   kit('lofi', 'Dusty lo-fi kit: soft transients, low-passed and bit-reduced like a sampler at a low rate; sits back in a cosy mix.', [
     { id: 'kick', name: 'Kick', midi: 36, pitch: 35, length: 0.08, patch: { osc1: { wave: 'sine', level: 1 }, pitchEnv: { amount: 14, time: 0.05 }, filter: { type: 'lp', cutoff: 900, resonance: 0.1 }, amp: { attack: 0.003, decay: 0.32, sustain: 0, release: 0.12 }, fx: { drive: 0.2, bits: 10, downsample: 2 }, gain: -2 } },
@@ -291,6 +377,7 @@ export const SFX_CATEGORIES: { id: SfxCategory; description: string }[] = [
   { id: 'glitch', description: 'Digital stutter: bit-crushed tones with random pitch jumps and dropouts.' },
   { id: 'jingle', description: 'Short reward fanfare: three to six notes in a major key that end high and ring.' },
   { id: 'magic', description: 'Spell sparkle: shimmering bell tones that sweep upward, with chorus or phaser and a little reverb.' },
+  { id: 'impact', description: 'Something solid being struck: a short burst rings a resonating body; the seed picks wood, metal, glass or stone and its size.' },
   { id: 'random', description: 'A random category with strongly varied parameters.' },
 ];
 
@@ -314,7 +401,7 @@ const JINGLE_MOTIFS: [number, number][][] = [
 ];
 /** Pitch jumps of the glitch stutter in semitones; 0 twice so the base note recurs. */
 const GLITCH_JUMPS = [-12, -7, -5, 0, 0, 3, 5, 7, 12, 19, 24];
-const RANDOM_SOURCES = ['coin', 'laser', 'explosion', 'powerup', 'hit', 'jump', 'blip', 'alarm', 'footstep', 'confirm', 'cancel', 'whoosh', 'creature', 'glitch', 'jingle', 'magic'] as const;
+const RANDOM_SOURCES = ['coin', 'laser', 'explosion', 'powerup', 'hit', 'jump', 'blip', 'alarm', 'footstep', 'confirm', 'cancel', 'whoosh', 'creature', 'glitch', 'jingle', 'magic', 'impact'] as const;
 
 /** A blank audible layer: what create_asset and add_layer start from. */
 export const defaultLayer = (id: string, name: string): SfxLayer => layer({ id, name, patch: { gain: -6 }, pitch: 69, length: 0.2 });
@@ -705,6 +792,43 @@ export function generateSfx(category: SfxCategory, seed: number): SfxLayer[] {
       if (chance(0.4)) layers.push(layer({
         id: 'dust', name: 'Dust', pitch: 60, length, gain: -12,
         patch: { osc1: { wave: 'noise', level: 0.8 }, filter: { type: 'hp', cutoff: r3(range(6000, 9000)) }, amp: { attack: 0.04, decay: 0.3, sustain: 0, release: 0.15 }, fx: { phaser: 0.6, phaserRate: 3 }, gain: 0 },
+      }));
+      return layers;
+    }
+    case 'impact': {
+      const material = pick(['wood', 'metal', 'glass', 'stone'] as const);
+      // Size sets the pitch of the body and how long it rings; stone is a damped block that only knocks.
+      const size = random();
+      const freq = r3(material === 'wood' ? range(140, 520) : material === 'metal' ? range(180, 900) : material === 'glass' ? range(900, 2600) : range(260, 620));
+      const decay = r3(material === 'wood' ? range(0.07, 0.2) : material === 'metal' ? range(0.5, 1.3) : material === 'glass' ? range(0.35, 0.9) : range(0.03, 0.06));
+      const body = material === 'stone' ? 'wood' as const : material;
+      // The strike: a few milliseconds of noise, darker for a soft mallet; everything after it is the body ringing.
+      const strike = r3(range(0.003, 0.008));
+      const layers = [layer({
+        id: 'body', name: 'Body', pitch: 60, length: 0.02, gain: material === 'metal' ? 4 : material === 'glass' ? 5 : material === 'wood' ? 1 : -3,
+        patch: {
+          osc1: { wave: 'noise', level: 1 }, filter: { type: 'lp', cutoff: r3(material === 'glass' ? range(7000, 12000) : material === 'stone' ? range(2500, 4500) : range(3000, 9000)), resonance: 0.1 },
+          amp: { attack: 0, decay: strike, sustain: 0, release: strike },
+          body: { material: body, mix: 1, freq, decay, tone: r3(material === 'wood' ? range(0.35, 0.6) : material === 'stone' ? range(0.5, 0.8) : range(0.6, 0.95)) },
+          gain: 6,
+        },
+      })];
+      if (material === 'wood' || material === 'stone' || (material === 'metal' && size < 0.5)) layers.push(layer({
+        // The weight behind the blow: a low thump that drops a few semitones.
+        id: 'thump', name: 'Thump', pitch: whole(34, 46), length: 0.05, gain: material === 'stone' ? -7 : -6,
+        patch: { osc1: { wave: 'sine', level: 1 }, pitchEnv: { amount: whole(5, 10), time: r3(range(0.02, 0.04)) }, amp: { attack: 0.001, decay: r3(range(0.05, 0.09)), sustain: 0, release: 0.04 }, gain: -3 },
+      }));
+      if (material === 'stone') layers.push(layer({
+        id: 'grit', name: 'Grit', pitch: whole(88, 100), start: r3(range(0.004, 0.012)), length: 0.04, gain: -11,
+        patch: { osc1: { wave: 'lfsr', level: 0.8 }, filter: { type: 'hp', cutoff: 4000 }, amp: { attack: 0, decay: r3(range(0.02, 0.035)), sustain: 0, release: 0.02 }, gain: -4 },
+      }));
+      else if (material !== 'wood' && chance(0.6)) layers.push(layer({
+        // A second, smaller piece rings a little later and out of tune with the first: a clang or a clink.
+        id: 'ring', name: 'Ring', pitch: 60, start: r3(range(0.006, 0.02)), length: 0.02, gain: material === 'metal' ? 1 : 0,
+        patch: {
+          osc1: { wave: 'noise', level: 1 }, filter: { type: 'lp', cutoff: 10000, resonance: 0.1 }, amp: { attack: 0, decay: 0.004, sustain: 0, release: 0.004 },
+          body: { material, mix: 1, freq: r3(freq * range(1.3, 1.9)), decay: r3(decay * range(0.5, 0.8)), tone: r3(range(0.7, 1)) }, gain: 6,
+        },
       }));
       return layers;
     }

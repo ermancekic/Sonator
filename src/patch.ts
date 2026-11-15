@@ -1,17 +1,21 @@
 // Browser-safe. The parameter table is the single source for validation, patch_params, sfx_mutate, the editor's
 // sliders and list_presets.
+import { createRng, mixSeed } from './dsp/math.js';
 import type { Adsr, Osc, Patch, PatchValue } from './types.js';
 
 export const WAVES = ['sine', 'triangle', 'saw', 'square', 'noise', 'pink', 'lfsr', 'table', 'sample'] as const;
 export const LFO_SHAPES = ['sine', 'triangle', 'square', 'random'] as const;
 export const FILTER_TYPES = ['off', 'lp', 'hp', 'bp'] as const;
+export const DRIVE_TYPES = ['soft', 'tube', 'hard', 'fold'] as const;
+export const BODY_MATERIALS = ['wood', 'metal', 'glass', 'skin', 'tube', 'string'] as const;
+export const MAX_UNISON = 7;
 export const MAX_ARP_STEPS = 8;
 export const MAX_TABLE_STEPS = 64;
 export const MAX_SEQ_STEPS = 32;
 
 export interface ParamSpec {
   path: string;
-  group: 'osc1' | 'osc2' | 'amp' | 'pitch' | 'lfo' | 'filter' | 'fx' | 'out' | 'seq';
+  group: 'osc1' | 'osc2' | 'unison' | 'amp' | 'pitch' | 'lfo' | 'filter' | 'body' | 'fx' | 'out' | 'seq' | 'vary';
   /** steps: a list of numbers between min and max with at most maxLength entries; text: an ID or empty. */
   kind: 'number' | 'enum' | 'boolean' | 'steps' | 'text';
   default: PatchValue;
@@ -22,6 +26,8 @@ export interface ParamSpec {
   scale?: 'lin' | 'log';
   /** whole numbers only */
   integer?: boolean;
+  /** The value that switches the stage off; a mutation leaves a parameter resting there alone. */
+  off?: number;
   unit?: string;
   options?: readonly string[];
   description: string;
@@ -87,8 +93,27 @@ export const PATCH_PARAMS: readonly ParamSpec[] = [
   num('seq.loop', 'seq', -1, 31, -1, '', 'Macro step the sequences loop back to while the note is held; -1 holds the last step.', { integer: true }),
   num('seq.release', 'seq', -1, 31, -1, '', 'Macro step the sequences jump to when the note ends; -1 keeps going.', { integer: true }),
   num('gain', 'out', -60, 12, -6, 'dB', 'Output level of the patch.'),
+  // Added later; they follow the first set so that mutations of the older parameters draw the same numbers as before.
+  num('unison.voices', 'unison', 1, MAX_UNISON, 1, '', 'Stacked, detuned copies of every tonal oscillator (sine, triangle, saw, square, table); 1 is off, 5-7 is the supersaw, 2-3 thickens a bass. Copies start at seeded phases and the sum keeps its loudness.', { integer: true }),
+  num('unison.detune', 'unison', 0, 100, 25, 'ct', 'How far the outer unison copies sit from the note in cents: 10-20 is thick, 25-40 the wide rave lead, above 50 sour.'),
+  num('filter.velocity', 'filter', 0, 48, 0, 'st', 'How much darker soft notes are: the cutoff drops by up to this many semitones at the softest velocity, as hit instruments do.'),
+  { path: 'fx.driveType', group: 'fx', kind: 'enum', default: 'soft', options: DRIVE_TYPES, description: 'Character of fx.drive: soft is the plain tanh saturation, tube is asymmetric and warm (even harmonics), hard clips flat (the distorted techno kick), fold folds the wave back (metallic, screaming). All but soft are oversampled, so they stay clean in the highs.' },
+  num('fx.tone', 'fx', 200, 20000, 20000, 'Hz', 'Low-pass after drive and bit reduction; 20000 is off. 3-6 kHz takes the fizz off a distorted sound, 100-200 Hz leaves only the rumble.', { scale: 'log', off: 20000 }),
+  { path: 'body.material', group: 'body', kind: 'enum', default: 'wood', options: BODY_MATERIALS, description: 'What the resonating body is made of: wood is dull and short, metal dense and clanging, glass a clear ping, skin a drum head, tube hollow (odd harmonics), string harmonic.' },
+  num('body.mix', 'body', 0, 1, 0, '', 'Share of the resonating body in the sound; 0 is off, 1 leaves only the ringing body. The voice excites it, so a short noise burst or click becomes a knock, clang or ping.'),
+  num('body.freq', 'body', 20, 8000, 220, 'Hz', 'Lowest partial of the body.', { scale: 'log' }),
+  num('body.decay', 'body', 0.01, 5, 0.3, 's', 'How long the lowest partial rings (to -60 dB); upper partials die sooner, the more the duller the material.', { scale: 'log' }),
+  num('body.tone', 'body', 0, 1, 0.5, '', 'How strongly the upper partials sound: 0 is mostly the fundamental, 1 bright and full.'),
+  num('body.keyTrack', 'body', 0, 1, 0, '', 'How far body.freq follows the most recent note (1 = in tune with it, as a string or bar; 0 = a fixed box). It follows one note at a time, so chords share one body.'),
+  num('vary.pitch', 'vary', 0, 50, 0, 'ct', 'Random detune from note to note in cents; 3-8 is a played instrument.'),
+  num('vary.level', 'vary', 0, 12, 0, 'dB', 'Random drop in level from note to note in dB; notes never get louder than written.'),
+  num('vary.tone', 'vary', 0, 24, 0, 'st', 'Random change of the filter cutoff from note to note in semitones (needs a filter).'),
+  num('vary.time', 'vary', 0, 0.5, 0, '', 'Random stretch of decay and release from note to note; 0.5 is up to 41% longer or 29% shorter.'),
+  num('vary.phase', 'vary', 0, 1, 0, '', 'How far into its cycle each note may start; 0 starts every note identically, 1 anywhere.'),
 ];
 const SPECS = new Map(PATCH_PARAMS.map(spec => [spec.path, spec]));
+/** How many parameters the first set has; the ones after it were added later. */
+const FIRST_SET = PATCH_PARAMS.findIndex(spec => spec.path === 'gain') + 1;
 export const paramSpec = (path: string) => SPECS.get(path);
 
 type Node = Record<string, unknown>;
@@ -205,13 +230,20 @@ export function makePatch(overrides: DeepPartial<Patch> = {}): Patch {
 export function mutatePatch(patch: Patch, amount: number, random: () => number, lock: readonly string[] = []): Patch {
   const next = structuredClone(patch) as unknown as Node;
   const locked = (path: string) => lock.some(entry => path === entry || path.startsWith(`${entry}.`));
-  for (const spec of PATCH_PARAMS) {
+  // Parameters added after the first set draw from a stream of their own, seeded by what the first set drew: a sound
+  // made before they existed mutates exactly as it did, and the caller's generator advances as it always has.
+  let later: (() => number) | null = null, trace = FIRST_SET;
+  for (const [index, spec] of PATCH_PARAMS.entries()) {
     if (spec.kind !== 'number' || spec.integer) continue;
+    let draw: number;
+    if (index < FIRST_SET) { draw = random(); trace = mixSeed(trace, Math.floor(draw * 0x7fffffff)); }
+    else draw = (later ??= createRng(trace))();
     // A locked parameter still draws its number, so locking one does not change how the others move.
-    if (locked(spec.path)) { random(); continue; }
+    if (locked(spec.path)) continue;
     const value = getAt(patch, spec.path) as number;
     const min = spec.min!, max = spec.max!;
-    const offset = (random() * 2 - 1) * amount;
+    const offset = (draw * 2 - 1) * amount;
+    if (value === spec.off) continue;
     let mutated: number;
     if (spec.scale === 'log') {
       const floor = Math.max(min, 1e-4);

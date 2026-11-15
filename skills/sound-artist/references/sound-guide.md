@@ -1,6 +1,6 @@
 # Sound Guide
 
-Version 2026-11-15.2 · `sonator://sound-guide`
+Version 2026-11-15.3 · `sonator://sound-guide`
 
 Working rules for sound effects and music made with Sonator, plus the review checklists that `record_review` expects. Sonator is a deterministic synthesizer: you set notes and parameters, it renders them. You decide what sounds right.
 
@@ -31,6 +31,18 @@ Every effect has three parts. Decide each one on purpose.
 - Low frequencies read as large and heavy, high ones as small and light.
 - Pitch motion tools: `pitchEnv` moves from `amount` to `target` over `time` (curve 2 eases out, 1 is a straight slide, below 1 accelerates like the sfxr delta slide; `repeat` restarts it, for sirens and ratchets); `arp` steps through semitones; `seq.pitch` is a tracker pitch macro; `seq.volume` and `seq.duty` step level and pulse width at `seq.rate` (60 Hz is the classic frame rate); `fx.phaser` adds a moving notch.
 
+## Sounds that should not sound synthetic
+
+Plain oscillators through one filter sound like a synthesizer, which suits chip and arcade effects. For objects, creatures of flesh, rooms and played instruments, use what gives a sound a material and a history:
+
+- **A resonating body** (`body.*`) turns a short burst into a struck object. Feed it a few milliseconds of noise (`amp.decay` 0.003–0.01, sustain 0) and set `body.mix` to 1: `body.material` picks the partials (wood dull and short, metal dense and clanging, glass a clear ping, skin a drum head, tube hollow, string harmonic), `body.freq` the size (small things ring high), `body.decay` how long it rings (wood 0.05–0.2 s, glass 0.3–0.9 s, metal 0.5–1.5 s), `body.tone` how bright. A darker burst (`filter` lp 2–5 kHz) is a soft mallet, a bright one a hard strike. At a low `body.mix` (0.15–0.4) it adds a shell or box under a normal sound: a snare, a tom, a kalimba. `body.keyTrack` 1 tunes the body to the note (strings, bars, toms); it follows one note at a time. The generator `impact` and the recipes `sfx-wood-knock`, `sfx-metal-clang` and `sfx-glass-clink` (`find_idioms` kind `sfx`) are worked examples.
+- **Differences between notes** (`vary.*`, for instruments and drum lanes): `vary.level` 1–3 dB, `vary.pitch` 3–8 cents, `vary.tone` 2–5 semitones and `vary.time` 0.1–0.2 keep repeated notes from sounding like one recording played again. `filter.velocity` 10–24 makes soft notes duller, as on every struck or plucked instrument, so write velocities that move. A single sound effect is one note: for repeats make a variant set instead.
+- **Drive types** (`fx.driveType`): `soft` is the plain saturation; `tube` is warmer and stays clean in the highs; `hard` clips flat; `fold` is metallic. `fx.tone` is a low-pass after the drive: 3–6 kHz takes the fizz off, which reads as "recorded through something".
+- **A real room.** The master reverb `type: "hall"` (the default for new assets) has early reflections and a dense tail; `predelay` 0.01–0.03 s keeps the direct sound clear in front of it. `type: "classic"` is the original comb reverb, kept for older assets and for a deliberately metallic ring.
+- **Recorded material.** When an effect must be unmistakably real (a voice, water, a specific machine), layer a sample: `import_sample`, then `osc1.wave: "sample"` on one layer for the recognisable part, and synthesize the weight and the tail around it.
+
+Unison (`unison.voices` 3–7, `unison.detune` 15–35) stacks detuned copies of an oscillator: thick leads, pads and basses from one note. It is the opposite of natural, and exactly right for supersaws and hoovers.
+
 ## Reference ranges by category
 
 Typical values for game categories (compare with the sfxr family of generators). They are starting points, not rules; a deliberate exception is fine when you can say why.
@@ -46,6 +58,7 @@ Typical values for game categories (compare with the sfxr family of generators).
 | footstep | 60–180 ms | low thud 80–250 Hz | thud plus filtered scuff; noisiness 0.3–0.7 | varies by surface; make a variant set |
 | laser | 80–350 ms | falls by 1.5–3 octaves from 1–3 kHz | tonal to buzzy | instant attack |
 | hit | 50–200 ms | low thud at 100–300 Hz that drops a little | thud plus noise snap | distortion helps |
+| impact | 0.05–1.3 s | the body's lowest partial: wood 140–520 Hz, metal 180–900 Hz, glass 0.9–2.6 kHz | inharmonic partials of the material; stone only knocks | a struck object: instant attack, the material sets the length |
 | whoosh | 0.25–0.8 s | none, or a band sweep | filtered noise, centroid moves | soft attack, longer fade out |
 | creature | 0.2–0.7 s | contour up and down, fast vibrato | saw or square through a band-pass | small chirp or large growl |
 | glitch | 0.1–0.5 s | stepped jumps | bit-crushed, downsampled | digital stutter |
@@ -127,7 +140,7 @@ Balance by role, measured on each track's own RMS (`tracks[].rmsDb`), relative t
 | pad | -9 |
 | texture (rain, noise beds) | -12 |
 
-`balance_mix` applies this table (roles from the plan, else guessed) and normalizes the master to the project's LUFS target in one revision; afterwards adjust single tracks by a dB or two where the music needs it. `apply_mix_preset` starts a mix in a style (chiptune dry, synthwave wide with ducking, lofi dark and breathing, orchestral hall, rock punchy, edm pumping, ambient floating) and then balances and normalizes the same way.
+`balance_mix` applies this table (roles from the plan, else guessed) and normalizes the master to the project's LUFS target in one revision; afterwards adjust single tracks by a dB or two where the music needs it. `apply_mix_preset` starts a mix in a style (chiptune dry, synthwave wide with ducking, lofi dark and breathing, orchestral hall, rock punchy, edm pumping, techno ducked deep under the kick and clipped loud, ambient floating) and then balances and normalizes the same way.
 
 Insert effects (`set_inserts`) solve the common mix problems:
 
@@ -136,6 +149,20 @@ Insert effects (`set_inserts`) solve the common mix problems:
 - **Sidechain ducking:** `duck` {source: the drum track, amount 4–8 dB, release 0.1–0.2 s} on pads or bass gives the pumping of house, synthwave and lo-fi and keeps the kick clear.
 - **Compression:** `comp` {threshold -24 to -12, ratio 2–4} evens out a part with big velocity swings; heavier settings flatten it.
 - **Lo-fi colour:** EQ `highGain` -6 to -12 above 5–8 kHz, plus `fx.bits`/`fx.downsample` on the patch.
+- **Loudness without pumping:** `set_master` `clip` 3–8 dB pushes the mix into a soft clipper before the limiter. Peaks are shaved instead of turned down, so the mix gets louder and denser while `limiterReductionDb` stays near 0. Use it for club music with a loud target (-10 LUFS and above); leave it at 0 for quiet, dynamic music.
+
+## Music: hard techno and rave
+
+The genre is a kick, what happens between the kicks, and loudness. Harmony barely moves; energy comes from adding and removing parts and from filters opening.
+
+- **Setup.** 145–160 bpm (gabber 170–200), a minor or phrygian key, the `techno` project profile (-9 LUFS). Grooves: `hard-techno`, `schranz`, `rave-breakbeat`, `gabber`; the way back in after a breakdown: `kick-roll-drop`.
+- **Kick on its own track.** Use the `techno` kit twice: one drum track with only the kick (role `drums`, first in the track list), a second with clap, hats, ride and toms (role `percussion`). Everything else ducks under the kick track. The kick is a sine clipped hard (`fx.driveType: "hard"`, `fx.drive` 0.8–0.95): more drive holds its body longer and squarer, `amp.decay` sets how far it reaches into the beat, `fx.tone` 3–6 kHz how much click is left, and `osc1.semi` tunes it (it sits on G1, 49 Hz; move it to the tonic or fifth of the key within 45–55 Hz). Set these with `patch_params` on the kick lane (`trackId` plus `laneId: "kick"`).
+- **Rumble.** The space between the kicks is filled by the `rumble-bass` instrument playing `bass-rumble` (three falling sixteenths after every kick) on the root one or two octaves below the riff, ducked 12–14 dB under the kick. Its `fx.tone` (150–250 Hz) sets how much growl comes through. An off-beat bass (`bass-offbeat-techno`) is the lighter alternative.
+- **Riffs.** `acid-glide` or `acid-screech` with `bass-acid-303` and a `cutoff` automation that opens over 8 or 16 bars; `rave-stab` with `comp-rave-stabs` on one minor chord; `hoover` with one voice and `melody-hoover-riff`, slides written as `~`; `supersaw` for the breakdown. `phrygian-techno` (`i | i | i | II`) is all the harmony it needs.
+- **Arrangement.** Sixteen- or thirty-two-bar blocks: kick and rumble, add hats, add the clap, bring in the riff with its filter closed, open it, break down (drop the kick and rumble, keep stabs or a pad and a riser from `noise-sweep`), then `kick-roll-drop` back in. Automate `cutoff` and `volume` rather than writing new notes.
+- **Mix.** `apply_mix_preset` `techno`: deep ducking, a short dark hall, `clip` 6. Check the result: the kick track should be the loudest stem by several dB, `bandsDb` strongest in sub and bass, `limiterReductionDb` under 2 dB with the clipper doing the work. If the limiter still works hard, lower track volumes or raise `clip`, not the master gain.
+
+You cannot hear whether a kick hits. Read its stem: fundamental at 45–55 Hz, sub and bass bands within a few dB of each other, lower mids 8–12 dB down, and a length that ends before the next beat (0.4 s at 150 bpm). Then ask the user to listen.
 
 ## Music: reading the analysis
 

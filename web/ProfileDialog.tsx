@@ -10,7 +10,7 @@ import './profile.css';
 const WAVES: Wave[] = ['sine', 'triangle', 'saw', 'square', 'noise', 'pink', 'lfsr'];
 const TONICS = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'];
 const METERS = ['4/4', '3/4', '2/4', '5/4', '6/8', '7/8', '12/8'];
-const PRESETS: ProfilePreset[] = ['chiptune-8bit', 'chiptune-16bit', 'synthwave', 'lofi', 'custom'];
+const PRESETS: ProfilePreset[] = ['chiptune-8bit', 'chiptune-16bit', 'synthwave', 'lofi', 'techno', 'custom'];
 
 interface ProfileDialogProps {
   project: Project;

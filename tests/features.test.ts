@@ -276,3 +276,65 @@ describe('sound-effect families', () => {
     finally { if (previous !== undefined) process.env.SONATOR_LISTENER = previous; }
   });
 });
+
+describe('hard techno through MCP', () => {
+  it('builds a track from the techno profile, kit, idioms and mix preset and reaches its loud target', async () => {
+    const app = await open();
+    const club = await project(app, 'techno');
+    expect(club.profile).toMatchObject({ preset: 'techno', defaults: { bpm: 150 }, loudness: { musicLufs: -9 } });
+    const presets = await call<{ kits: { name: string; lanes: string[] }[]; instruments: { name: string }[]; sfxCategories: { id: string }[]; profiles: { preset: string }[] }>(app, 'list_presets', {});
+    expect(presets.kits.map(kit => kit.name)).toEqual(expect.arrayContaining(['909', 'techno']));
+    expect(presets.instruments.map(entry => entry.name)).toEqual(expect.arrayContaining(['supersaw', 'hoover', 'rave-stab', 'acid-screech', 'rumble-bass', 'reese-bass', 'plucked-string']));
+    expect(presets.sfxCategories.map(category => category.id)).toContain('impact');
+    expect(presets.profiles.map(entry => entry.preset)).toContain('techno');
+    const found = await call<{ results: { id: string; drums?: Record<string, string>; lines?: string[]; progression?: string }[] }>(app, 'find_idioms', { tags: ['hard-techno'], limit: 20 });
+    const idiom = (id: string) => found.results.find(entry => entry.id === id)!;
+    expect(found.results.map(entry => entry.id)).toEqual(expect.arrayContaining(['hard-techno', 'schranz', 'bass-rumble', 'comp-rave-stabs', 'phrygian-techno']));
+
+    const created = await call<{ asset: { id: string; info: { bpm: number; bars: number } }; revision: { id: string } }>(app, 'create_asset', {
+      projectId: club.id, name: 'Warehouse', kind: 'music', key: { tonic: 'F', scale: 'phrygian' }, bars: 4,
+      tracks: [{ id: 'kick', kind: 'drums', kit: 'techno' }, { id: 'perc', kind: 'drums', kit: 'techno' }, { id: 'rumble', preset: 'rumble-bass' }, { id: 'stabs', preset: 'rave-stab' }],
+    });
+    expect(created.asset.info).toMatchObject({ bpm: 150, bars: 4 });
+    const { kick, ...rest } = idiom('hard-techno').drums!;
+    const written = await call<{ revisionId: string }>(app, 'apply_operations', {
+      assetId: created.asset.id, expectedRevision: created.revision.id, requestId: 'write',
+      editScope: { allowStructureChanges: true, allowSongSettings: true, allowMixChanges: true, allowInstrumentChanges: true },
+      operations: [
+        { op: 'set_chords', progression: idiom('phrygian-techno').progression },
+        { op: 'set_plan', roles: [{ trackId: 'kick', role: 'drums' }, { trackId: 'perc', role: 'percussion' }, { trackId: 'rumble', role: 'bass' }, { trackId: 'stabs', role: 'harmony' }] },
+        { op: 'add_pattern', trackId: 'kick', id: 'A' }, { op: 'write_drums', trackId: 'kick', patternId: 'A', lanes: { kick } }, { op: 'arrange', trackId: 'kick', sequence: 'A A A A' },
+        { op: 'add_pattern', trackId: 'perc', id: 'A' }, { op: 'write_drums', trackId: 'perc', patternId: 'A', lanes: rest }, { op: 'arrange', trackId: 'perc', sequence: 'A A A A' },
+        { op: 'add_pattern', trackId: 'rumble', id: 'A', follow: 'chord' }, { op: 'write_notes', trackId: 'rumble', patternId: 'A', lines: idiom('bass-rumble').lines, relativeTo: 'chord', octave: 1 }, { op: 'arrange', trackId: 'rumble', sequence: 'A A A A' },
+        { op: 'add_pattern', trackId: 'stabs', id: 'A', follow: 'chord' }, { op: 'write_notes', trackId: 'stabs', patternId: 'A', lines: idiom('comp-rave-stabs').lines, relativeTo: 'chord', octave: 4 }, { op: 'arrange', trackId: 'stabs', sequence: '. . A A' },
+        // What the Sound Guide says about the kick: more drive, tuned up a tone, on its lane.
+        { op: 'patch_params', trackId: 'kick', laneId: 'kick', params: { 'fx.drive': 0.95, 'osc1.semi': 2, 'fx.tone': 4500 } },
+      ],
+    });
+    const mixed = await call<{ revisionId: string; level: { unit: string; after: number; limiterReductionDb: number } }>(app, 'apply_mix_preset', { assetId: created.asset.id, expectedRevision: written.revisionId, requestId: 'mix', preset: 'techno' });
+    expect(mixed.level.unit).toBe('LUFS');
+    expect(Math.abs(mixed.level.after - -9)).toBeLessThan(1);
+    expect(mixed.level.limiterReductionDb).toBeLessThan(3);
+    const detail = await call<{ revision: { document: MusicDocument } }>(app, 'get_asset', { assetId: created.asset.id, includePatches: true });
+    const doc = detail.revision.document;
+    expect(doc.master).toMatchObject({ clip: 6, limiter: true, reverb: { type: 'hall' } });
+    const track = (id: string) => doc.tracks.find(entry => entry.id === id)!;
+    expect(track('rumble').inserts?.duck).toMatchObject({ source: 'kick' });
+    const lane = track('kick');
+    expect(lane.kind === 'drums' && lane.kit.lanes.find(entry => entry.id === 'kick')!.patch.fx).toMatchObject({ drive: 0.95, driveType: 'hard', tone: 4500 });
+
+    const result = await rpc<ToolResult>(app, 'tools/call', { name: 'inspect_asset', arguments: { assetId: created.asset.id } });
+    const { analysis } = JSON.parse(result.content.at(-1)!.text!) as { analysis: AnalysisReport };
+    expect(analysis.issues.filter(issue => issue.severity === 'error')).toEqual([]);
+    expect(Math.abs(analysis.level.lufs! - -9)).toBeLessThan(1);
+    expect(analysis.level.clippedSamples).toBe(0);
+    expect(analysis.level.limiterReductionDb).toBeLessThan(3);
+    // The low end carries the track.
+    expect(Math.max(analysis.spectrum.bandsDb[0], analysis.spectrum.bandsDb[1])).toBeGreaterThan(analysis.spectrum.bandsDb[3] + 6);
+
+    // A struck object from the new generator, through the same service.
+    const impact = await call<{ asset: { id: string; info: { durationSec: number; layers: number } } }>(app, 'create_asset', { projectId: club.id, name: 'Pipe hit', kind: 'sfx', category: 'impact', seed: 1 });
+    expect(impact.asset.info.durationSec).toBeGreaterThan(0.05);
+    expect(impact.asset.info.layers).toBeGreaterThanOrEqual(1);
+  });
+});

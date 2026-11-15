@@ -6,7 +6,7 @@ import { PATCH_PARAMS, mutatePatch, normalizePatch, patchProblems, withPatchPara
 import { DEFAULT_MASTER, defaultLayer, generateSfx, SFX_CATEGORIES } from './presets.js';
 import { applyMusicOperation, createMusicDocument, describeMusic, diffMusic, validateMusic } from './music.js';
 import {
-  applyMasterChange, assign, emptyDiff, fail, inRange, isIdentifier, isName, masterProblems, merged, profileIssues, requireValue,
+  applyMasterChange, assign, emptyDiff, fail, inRange, isIdentifier, isName, masterProblems, merged, normalizeMaster, profileIssues, requireValue,
   resolvePatch, same, MAX_LAYERS, MAX_OPERATIONS, type EngineContext,
 } from './rules.js';
 import type {
@@ -50,6 +50,8 @@ export function createDocument(input: Pick<CreateAssetInput, 'kind' | 'category'
  */
 export function migrateDocument<T extends AudioDocument>(doc: T): T {
   if (!doc || typeof doc !== 'object') return doc;
+  const master = normalizeMaster(doc.master);
+  if (master !== doc.master) return migrateDocument({ ...doc, master });
   if (doc.kind === 'sfx') {
     if (!Array.isArray(doc.layers) || doc.layers.every(layer => normalizePatch(layer.patch) === layer.patch)) return doc;
     return { ...doc, layers: doc.layers.map(layer => ({ ...layer, patch: normalizePatch(layer.patch) })) };

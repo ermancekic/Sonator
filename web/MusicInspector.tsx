@@ -4,7 +4,8 @@ import type { DrumLane, MusicDocument, Operation, Patch, PatchValue, PresetInfo,
 import { lastUsedBar } from './arrangement-helpers';
 import { useT } from './i18n';
 import { Icon, IconButton } from './icons';
-import { MASTER_LABELS, MASTER_SLIDERS, TRACK_SLIDERS, masterOperation, masterValue, slider, trackOperation, type MasterPath } from './mix-helpers';
+import { MasterControls } from './MasterControls';
+import { TRACK_SLIDERS, slider, trackOperation } from './mix-helpers';
 import { ParamSlider, PatchEditor } from './PatchEditor';
 import { player } from './player';
 import { chordsOperation, chordText, cleanChordText, SCALE_LABELS } from './song-helpers';
@@ -255,17 +256,7 @@ export function Mixer({ doc, editable, solo, loudness, commit, preview, onSolo, 
     <details className="compact-details param-group">
       <summary>{t('Master')}</summary>
       <OutputMeter/>
-      {(Object.keys(MASTER_SLIDERS) as MasterPath[]).map(path => <ParamSlider
-        key={path} spec={{ ...MASTER_SLIDERS[path], description: t(MASTER_SLIDERS[path].description) }} value={masterValue(doc.master, path)}
-        label={t(MASTER_LABELS[path])} disabled={!editable}
-        onPreview={values => preview(values ? [masterOperation(values)] : null)}
-        onCommit={values => commit([masterOperation(values)], t('Master geändert'))}
-      />)}
-      <label className="param-row inline-check" title={t('Fängt Pegelspitzen ab, damit nichts übersteuert.')}>
-        <span>{t('Limiter')}</span>
-        <input type="checkbox" role="switch" checked={doc.master.limiter} disabled={!editable}
-          onChange={event => commit([{ op: 'set_master', limiter: event.target.checked }], t('Master geändert'))}/>
-      </label>
+      <MasterControls master={doc.master} disabled={!editable} onPreview={preview} onCommit={operations => commit(operations, t('Master geändert'))}/>
     </details>
   </>;
 }

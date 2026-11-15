@@ -169,7 +169,7 @@ describe('filter and effects', () => {
   });
   it('adds a reverb tail and echoes only where something is sent', () => {
     const dry = render(testSound([testLayer({ amp: { attack: 0, decay: 0.05, sustain: 0, release: 0.05 } })])).left;
-    const wet = render(testSound([testLayer({ amp: { attack: 0, decay: 0.05, sustain: 0, release: 0.05 } }, { sends: { reverb: 1, delay: 0 } })], { reverb: { size: 0.8, damp: 0.3, level: 1 } })).left;
+    const wet = render(testSound([testLayer({ amp: { attack: 0, decay: 0.05, sustain: 0, release: 0.05 } }, { sends: { reverb: 1, delay: 0 } })], { reverb: { size: 0.8, damp: 0.3, level: 1, type: 'hall', predelay: 0 } })).left;
     expect(wet.length).toBeGreaterThan(dry.length + RATE * 0.5);
     expect(rms(wet, dry.length + 4410, dry.length + 13230)).toBeGreaterThan(1e-3);
     const echo = render(testSound([testLayer({ amp: { attack: 0, decay: 0.03, sustain: 0, release: 0.03 } }, { sends: { reverb: 0, delay: 1 } })], { delay: { time: 0.25, feedback: 0.5, level: 1 } })).left;

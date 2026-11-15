@@ -225,6 +225,52 @@ const GROOVES: Idiom[] = [
       shaker: '[o?0.6-]!8|[o?0.6-]!8',
     },
   },
+  {
+    id: 'hard-techno', kind: 'groove', name: 'Hard techno',
+    description: 'Kick on every beat, open hat on every off-beat, driving sixteenth hats around it and a clap on 2 and 4. Use the techno kit with the kick on a track of its own, add the rumble bass under it and take the clap out for sixteen bars to build.',
+    tags: ['techno', 'hard-techno', 'rave', 'club', 'dark', 'driving', 'boss', 'chase'], bpm: [142, 160], bars: 1,
+    drums: {
+      kick: 'x---x---x---x---',
+      clap: '----x-------x---',
+      hat: '[Xo-o]!4',
+      openhat: '--x---x---x---x-',
+    },
+  },
+  {
+    id: 'schranz', kind: 'groove', name: 'Schranz loop',
+    description: 'Relentless and percussive: kick on every beat, an eighth-note ride, ghosted sixteenth hats and a rolling low-tom figure that repeats against the bar, with a snare pickup into the loop. Fast hard techno; mute the toms or the ride for eight bars to breathe.',
+    tags: ['techno', 'hard-techno', 'schranz', 'industrial', 'dark', 'driving', 'relentless'], bpm: [150, 165], bars: 2,
+    drums: {
+      kick: 'x---x---x---x---|x---x---x---x---',
+      ride: 'x-x-x-x-x-x-x-x-|x-x-x-x-x-x-x-x-',
+      hat: '-o-o-o-o-o-o-o-o|-o-o-o-o-o-o-o-o',
+      clap: '----x-------x---|----x-------x---',
+      'tom-low': '--x--x-o--x--x-o|--x--x-o--x--xxx',
+      snare: '----------------|--------------oX',
+    },
+  },
+  {
+    id: 'rave-breakbeat', kind: 'groove', name: 'Rave breakbeat',
+    description: 'Early-nineties hardcore: a four-on-the-floor kick with a breakbeat on top, snare on 2 and 4 with ghost notes running into it and eighth hats. Pair it with rave stabs and a hoover riff; drop the kick for the breakdown and keep the break.',
+    tags: ['rave', 'hardcore', 'breakbeat', 'techno', 'jungle', 'retro', 'party', 'chase'], bpm: [140, 160], bars: 2,
+    drums: {
+      kick: 'x---x---x-x-x---|x---x---x-x-x-x-',
+      snare: '----X--o-o--X---|----X--o-o--X-oo',
+      hat: 'x-x-x-x-x-x-x-x-|x-x-x-x-x-x-x-x-',
+      openhat: '--------------x-|------x-------x-',
+    },
+  },
+  {
+    id: 'gabber', kind: 'groove', name: 'Gabber',
+    description: 'As fast and hard as it gets: the distorted kick on every beat with a double hit before the bar line, open hat on the off-beats, an eighth-note ride and a clap on 2 and 4. Use the techno kit and raise the drive of its kick; boss rushes and escapes.',
+    tags: ['gabber', 'hardcore', 'hard-techno', 'rave', 'fast', 'aggressive', 'boss'], bpm: [170, 200], bars: 1,
+    drums: {
+      kick: 'x---x---x---x-x-',
+      clap: '----x-------x---',
+      openhat: '--x---x---x---x-',
+      ride: 'x-x-x-x-x-x-x-x-',
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -323,6 +369,15 @@ const FILLS: Idiom[] = [
     tags: ['melody', 'chiptune', 'orchestral', 'heroic', 'overworld', 'pickup'], bars: 2, relativeTo: 'scale', octave: 4,
     lines: ['r:11 3:1 4:1 5:1 6:1 7:1 | 8:4 r:12'],
   },
+  {
+    id: 'kick-roll-drop', kind: 'transition', name: 'Kick roll into the drop',
+    description: 'Two bars that wind up the kick: quarters, then eighths, sixteenths and a 32nd roll, while the clap marks the last beats and everything else is silent. The hard-techno way back in after a breakdown; automate the kick volume up over the roll and put a crash on the next downbeat.',
+    tags: ['techno', 'hard-techno', 'rave', 'build', 'drop', 'tense', 'boss'], bpm: [140, 165], bars: 2,
+    drums: {
+      kick: 'x---x---x---x---|x-x-x-x-xxxxrrrr',
+      clap: '----------------|--------x---x-x-',
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -413,6 +468,18 @@ const BASS: Idiom[] = [
     description: 'The root held for three beats, then the fifth below as a pickup into the next chord. For ballads, ambient pieces and sad scenes, under pads; use sub-bass or a soft triangle.',
     tags: ['ambient', 'ballad', 'sad', 'calm', 'cinematic', 'cave'], bars: 1, relativeTo: 'chord', octave: 2, follow: 'chord',
     lines: ['1:12 -5:4'],
+  },
+  {
+    id: 'bass-rumble', kind: 'bass', name: 'Hard-techno rumble',
+    description: 'Three rolling sixteenths of the root after every kick, each softer than the last, and nothing on the beat itself: the rumble that fills the gap between hard-techno kicks. Use the rumble-bass instrument an octave or two below the riff and duck it 12 dB under the kick.',
+    tags: ['techno', 'hard-techno', 'rave', 'rumble', 'dark', 'club', 'industrial'], bpm: [140, 165], bars: 1, relativeTo: 'chord', octave: 1, follow: 'chord',
+    lines: ['(r:1 1:1@105 1:1@85 1:1@65)!4'],
+  },
+  {
+    id: 'bass-offbeat-techno', kind: 'bass', name: 'Off-beat techno bass',
+    description: 'A short root on every off-beat eighth, answering the kick, with the fifth on the last one: the simplest bass that makes four-on-the-floor bounce. Any short bass patch; duck it under the kick and swap the last note for the flat seventh every fourth bar.',
+    tags: ['techno', 'trance', 'rave', 'house', 'club', 'driving', 'bounce'], bpm: [128, 155], bars: 1, relativeTo: 'chord', octave: 1, follow: 'chord',
+    lines: ["(r:2 1:2')!3 r:2 5:2'"],
   },
 ];
 
@@ -530,6 +597,12 @@ const COMPING: Idiom[] = [
     tags: ['pop', 'folk', 'acoustic', 'town', 'travel', 'upbeat'], bars: 1, relativeTo: 'chord', octave: 3, follow: 'chord',
     lines: ['([1 3 5 8]:2@110 [1 3 5 8]:2@75 [1 3 5 8]:2@95 [1 3 5 8]:2@75)!2'],
   },
+  {
+    id: 'comp-rave-stabs', kind: 'comping', name: 'Rave stabs',
+    description: 'Short full triads that dodge the beat: a single stab, a longer one, then a double hit, all on off-beats. The riff of rave and hardcore; use the rave-stab instrument over one minor chord for bars on end and open its filter (cutoff automation) towards the drop.',
+    tags: ['rave', 'hardcore', 'techno', 'hard-techno', 'party', 'club', 'tense'], bpm: [135, 165], bars: 1, relativeTo: 'chord', octave: 4, follow: 'chord',
+    lines: ["r:2 [1 3 5]:1' r:1 [1 3 5]:2' r:2 [1 3 5]:1' [1 3 5]:1' r:2 [1 3 5]:2' r:2"],
+  },
 ];
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -578,6 +651,12 @@ const MELODIES: Idiom[] = [
     description: 'A sixteenth ostinato hammering the tonic with octave jumps, then descending 7 6 5 and climbing back 3 4 5: a driving riff for fights. Double it an octave up with a second lead, or give it to the bass.',
     tags: ['battle', 'boss', 'action', 'rock', 'metal', 'tense', 'chiptune'], bpm: [140, 180], bars: 2, relativeTo: 'scale', octave: 3, scale: 'minor',
     lines: ['(1:1 1:1 8:1 1:1)!2 1:1 1:1 7:1 1:1 6:2 5:2 | (1:1 1:1 8:1 1:1)!2 3:2 4:2 5:2 r:2'],
+  },
+  {
+    id: 'melody-hoover-riff', kind: 'melody', name: 'Hoover riff',
+    description: 'Long tonic notes that slide to the flat second and back, then a fall from the octave through the seventh and fifth: the menacing swoop of a rave hoover. Use the hoover instrument with one voice; every ~ is a slide, and the rests let the kick through.',
+    tags: ['rave', 'hardcore', 'techno', 'hard-techno', 'dark', 'menacing', 'boss'], bpm: [138, 165], bars: 2, relativeTo: 'scale', octave: 3, scale: 'minor',
+    lines: ['1:6 ~b2:2 ~1:4 r:4 | 8:3 ~7:1 ~5:4 ~b2:4 r:4'],
   },
 ];
 
@@ -682,6 +761,12 @@ const PROGRESSIONS: Idiom[] = [
     tags: ['blues', 'rock', 'boogie', 'swing', 'tavern', 'retro'], bars: 12, scale: 'major',
     progression: 'I7 | IV7 | I7 | I7 | IV7 | IV7 | I7 | I7 | V7 | IV7 | I7 | V7',
   },
+  {
+    id: 'phrygian-techno', kind: 'progression', name: 'i-i-i-II (phrygian techno)',
+    description: 'Three bars on the tonic, then one on the flat second that leans back into it (Am Am Am Bb): hard techno and rave barely change chord, the tension is that half step. Keep the bass on the root and let stabs or the hoover take the II.',
+    tags: ['techno', 'hard-techno', 'rave', 'dark', 'tense', 'industrial', 'boss'], bars: 4, scale: 'phrygian',
+    progression: 'i | i | i | II',
+  },
 ];
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -759,6 +844,36 @@ const SFX: Idiom[] = [
     layers: [
       { id: 'hum', name: 'Hum', pitch: 48, length: 1, params: { 'osc1.duty': 0.25, 'pitchEnv.target': 19, 'pitchEnv.time': 1, 'pitchEnv.curve': 0.5, 'filter.type': 'lp', 'filter.cutoff': 1200, 'filter.keyTrack': 0.5, 'amp.attack': 0.05, 'amp.decay': 0.2, 'amp.sustain': 0.9, 'amp.release': 0.08, 'fx.phaser': 0.5, 'fx.phaserRate': 3, gain: -8 } },
       { id: 'chirps', name: 'Chirps', pitch: 79, length: 1, params: { 'osc1.wave': 'sine', 'pitchEnv.amount': -12, 'pitchEnv.time': 0.08, 'pitchEnv.repeat': 10, 'pitchEnv.curve': 1, 'amp.attack': 0.4, 'amp.decay': 0.2, 'amp.sustain': 0.9, 'amp.release': 0.06, gain: -16 } },
+    ],
+  },
+  {
+    id: 'sfx-wood-knock', kind: 'sfx', name: 'Knock on wood',
+    description: 'Two knuckle knocks on a door or crate: a few milliseconds of noise set a wooden body ringing, with a soft thump for the weight of the hand. Raise body.freq for a thin board, lower it and lengthen body.decay for a barrel or a hollow chest.',
+    tags: ['knock', 'door', 'wood', 'impact', 'foley', 'rpg', 'adventure'], bars: 0,
+    layers: [
+      { id: 'knock1', name: 'Knock 1', pitch: 60, length: 0.02, gain: 6, params: { 'osc1.wave': 'noise', 'osc1.level': 1, 'filter.type': 'lp', 'filter.cutoff': 5000, 'amp.attack': 0, 'amp.decay': 0.005, 'amp.sustain': 0, 'amp.release': 0.005, 'body.material': 'wood', 'body.mix': 1, 'body.freq': 310, 'body.decay': 0.14, 'body.tone': 0.5, gain: 2 } },
+      { id: 'knock2', name: 'Knock 2', pitch: 60, start: 0.17, length: 0.02, gain: 5, params: { 'osc1.wave': 'noise', 'osc1.level': 1, 'filter.type': 'lp', 'filter.cutoff': 4200, 'amp.attack': 0, 'amp.decay': 0.005, 'amp.sustain': 0, 'amp.release': 0.005, 'body.material': 'wood', 'body.mix': 1, 'body.freq': 295, 'body.decay': 0.15, 'body.tone': 0.45, gain: 2 } },
+      { id: 'thump', name: 'Thump', pitch: 43, length: 0.05, gain: -6, params: { 'osc1.wave': 'sine', 'osc1.level': 1, 'pitchEnv.amount': 6, 'pitchEnv.time': 0.03, 'amp.attack': 0.001, 'amp.decay': 0.06, 'amp.sustain': 0, 'amp.release': 0.04, gain: -6 } },
+    ],
+  },
+  {
+    id: 'sfx-metal-clang', kind: 'sfx', name: 'Metal clang',
+    description: 'A pipe or blade struck hard: a noise burst rings a dense metal body, a smaller piece answers a few milliseconds later out of tune with it, and a short thump gives the blow weight. Shorten body.decay for a clank, raise body.freq for a small tool.',
+    tags: ['metal', 'clang', 'impact', 'hit', 'combat', 'industrial', 'foley'], bars: 0,
+    layers: [
+      { id: 'clang', name: 'Clang', pitch: 60, length: 0.02, gain: 4, params: { 'osc1.wave': 'noise', 'osc1.level': 1, 'filter.type': 'lp', 'filter.cutoff': 8000, 'amp.attack': 0, 'amp.decay': 0.006, 'amp.sustain': 0, 'amp.release': 0.006, 'body.material': 'metal', 'body.mix': 1, 'body.freq': 430, 'body.decay': 1.1, 'body.tone': 0.85, gain: 2 } },
+      { id: 'ring', name: 'Ring', pitch: 60, start: 0.012, length: 0.02, gain: 0, params: { 'osc1.wave': 'noise', 'osc1.level': 1, 'filter.type': 'lp', 'filter.cutoff': 10000, 'amp.attack': 0, 'amp.decay': 0.004, 'amp.sustain': 0, 'amp.release': 0.004, 'body.material': 'metal', 'body.mix': 1, 'body.freq': 655, 'body.decay': 0.7, 'body.tone': 0.9, gain: 2 } },
+      { id: 'thump', name: 'Thump', pitch: 40, length: 0.05, gain: -5, params: { 'osc1.wave': 'sine', 'osc1.level': 1, 'pitchEnv.amount': 8, 'pitchEnv.time': 0.03, 'amp.attack': 0.001, 'amp.decay': 0.07, 'amp.sustain': 0, 'amp.release': 0.04, 'fx.drive': 0.3, 'fx.driveType': 'tube', gain: -6 } },
+    ],
+  },
+  {
+    id: 'sfx-glass-clink', kind: 'sfx', name: 'Glass clink',
+    description: 'Two glasses touching: two glass bodies a fourth apart ring one after the other, started by a tiny bright tick. Lower body.freq and lengthen body.decay for a bottle or a bowl, add a third layer for a toast, or shorten everything for a pickup.',
+    tags: ['glass', 'clink', 'pickup', 'impact', 'foley', 'tavern', 'ui'], bars: 0,
+    layers: [
+      { id: 'glass1', name: 'Glass 1', pitch: 60, length: 0.02, gain: 6, params: { 'osc1.wave': 'noise', 'osc1.level': 1, 'filter.type': 'lp', 'filter.cutoff': 11000, 'amp.attack': 0, 'amp.decay': 0.004, 'amp.sustain': 0, 'amp.release': 0.004, 'body.material': 'glass', 'body.mix': 1, 'body.freq': 1850, 'body.decay': 0.55, 'body.tone': 0.6, gain: 2 } },
+      { id: 'glass2', name: 'Glass 2', pitch: 60, start: 0.014, length: 0.02, gain: 5, params: { 'osc1.wave': 'noise', 'osc1.level': 1, 'filter.type': 'lp', 'filter.cutoff': 11000, 'amp.attack': 0, 'amp.decay': 0.004, 'amp.sustain': 0, 'amp.release': 0.004, 'body.material': 'glass', 'body.mix': 1, 'body.freq': 2470, 'body.decay': 0.45, 'body.tone': 0.65, gain: 2 } },
+      { id: 'tick', name: 'Tick', pitch: 60, length: 0.006, gain: -10, params: { 'osc1.wave': 'noise', 'osc1.level': 0.9, 'filter.type': 'hp', 'filter.cutoff': 6000, 'amp.attack': 0, 'amp.decay': 0.008, 'amp.sustain': 0, 'amp.release': 0.006, gain: -3 } },
     ],
   },
 ];

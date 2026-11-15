@@ -5,7 +5,8 @@ import type { EditorProps } from './editor-types';
 import { localeOf, msg, useLanguage, useT } from './i18n';
 import { Icon, IconButton } from './icons';
 import { Inspector } from './Inspector';
-import { MASTER_LABELS, MASTER_SLIDERS, masterOperation, masterValue, slider, type MasterPath } from './mix-helpers';
+import { MasterControls } from './MasterControls';
+import { slider } from './mix-helpers';
 import { ParamSlider, PatchEditor } from './PatchEditor';
 import { player, type InspectedSound } from './player';
 import { formatDb, formatDuration, formatPan, noteName } from './view-helpers';
@@ -278,15 +279,7 @@ export function SfxEditor(props: EditorProps<SfxDocument>) {
         />
         <details className="compact-details param-group">
           <summary>{t('Master')}</summary>
-          {(Object.keys(MASTER_SLIDERS) as MasterPath[]).map(path => {
-            return <ParamSlider key={path} spec={{ ...MASTER_SLIDERS[path], description: t(MASTER_SLIDERS[path].description) }} value={masterValue(shown.master, path)} label={t(MASTER_LABELS[path])} disabled={!editable}
-              onPreview={values => previewWith(values ? [masterOperation(values)] : null)}
-              onCommit={values => void commit([masterOperation(values)], t('Master geändert'))}/>;
-          })}
-          <label className="param-row inline-check" title={t('Fängt Pegelspitzen ab, damit nichts übersteuert.')}>
-            <span>{t('Limiter')}</span>
-            <input type="checkbox" role="switch" checked={shown.master.limiter} disabled={!editable} onChange={event => void commit([{ op: 'set_master', limiter: event.target.checked }], t('Master geändert'))}/>
-          </label>
+          <MasterControls master={shown.master} disabled={!editable} onPreview={previewWith} onCommit={operations => void commit(operations, t('Master geändert'))}/>
           <div className="level-actions">
             <button className="button small" disabled={!editable} onClick={() => void adjustLevels('normalize')}
               title={t('Misst den Sound und stellt den Master so, dass die Spitze den Zielpegel des Klangprofils ({target} dB) erreicht.', { target: project.profile.loudness.sfxPeakDb })}>

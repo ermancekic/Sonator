@@ -39,12 +39,16 @@ export function roundParam(spec: ParamSpec, value: number): number {
 /** A value with its unit the way a musician reads it: 120 ms, 1.2 kHz, +7 st, -6 dB. */
 export function formatParam(spec: ParamSpec, value: number, locale = 'en-US'): string {
   const number = (digits: number, v = value) => v.toLocaleString(locale, { maximumFractionDigits: digits, minimumFractionDigits: 0 });
+  // A stage that is switched off shows a dash, like the bit depth at 16.
+  if (spec.off !== undefined && value === spec.off) return '–';
+  // Only values that can go either way carry a plus sign.
+  const plus = value > 0 && spec.min! < 0 ? '+' : '';
   switch (spec.unit) {
     case 's': return value < 1 ? `${number(value < 0.01 ? 1 : 0, value * 1000)} ms` : `${number(2)} s`;
     case 'Hz': return value >= 1000 ? `${number(value >= 10000 ? 1 : 2, value / 1000)} kHz` : `${number(value < 10 ? 2 : 0)} Hz`;
-    case 'st': return `${value > 0 && spec.min! < 0 ? '+' : ''}${number(1)} st`;
-    case 'ct': return `${value > 0 ? '+' : ''}${number(0)} ct`;
-    case 'dB': return `${value > 0 ? '+' : ''}${number(1)} dB`;
+    case 'st': return `${plus}${number(1)} st`;
+    case 'ct': return `${plus}${number(0)} ct`;
+    case 'dB': return `${plus}${number(1)} dB`;
     case 'bit': return value >= 16 ? '–' : `${number(0)} bit`;
     case 'x': return value <= 1 ? '–' : `÷${number(0)}`;
     default: return number(2);
@@ -57,12 +61,15 @@ export const NUMBER_PARAMS = new Map(PATCH_PARAMS.filter(spec => spec.kind === '
 export const PARAM_GROUPS: { id: ParamSpec['group']; label: string }[] = [
   { id: 'osc1', label: msg('Oszillator 1') },
   { id: 'osc2', label: msg('Oszillator 2') },
+  { id: 'unison', label: msg('Unisono') },
   { id: 'amp', label: msg('Lautstärke') },
   { id: 'pitch', label: msg('Tonhöhe') },
   { id: 'lfo', label: msg('LFO') },
   { id: 'filter', label: msg('Filter') },
+  { id: 'body', label: msg('Resonanzkörper') },
   { id: 'fx', label: msg('Effekte') },
   { id: 'seq', label: msg('Makros') },
+  { id: 'vary', label: msg('Variation') },
   { id: 'out', label: msg('Ausgang') },
 ];
 
@@ -86,12 +93,19 @@ export const PARAM_LABELS: Record<string, string> = {
   'filter.env.attack': msg('Attack'), 'filter.env.decay': msg('Decay'), 'filter.env.sustain': msg('Sustain'), 'filter.env.release': msg('Release'),
   'fx.drive': msg('Verzerrung'), 'fx.bits': msg('Bit-Tiefe'), 'fx.downsample': msg('Abtastraten-Reduktion'), 'fx.chorus': msg('Chorus'),
   gain: msg('Pegel'),
+  'unison.voices': msg('Stimmen'), 'unison.detune': msg('Verstimmung'), 'filter.velocity': msg('Anschlagsdynamik'),
+  'fx.driveType': msg('Verzerrungsart'), 'fx.tone': msg('Nachfilter'),
+  'body.material': msg('Material'), 'body.mix': msg('Anteil'), 'body.freq': msg('Frequenz'), 'body.decay': msg('Ausklang'), 'body.tone': msg('Obertöne'), 'body.keyTrack': msg('Keytracking'),
+  'vary.pitch': msg('Tonhöhe'), 'vary.level': msg('Pegel'), 'vary.tone': msg('Klangfarbe'), 'vary.time': msg('Länge'), 'vary.phase': msg('Startphase'),
 };
 /** Names of enum values; technical ones (sine, lp) read better spelled out. */
 export const OPTION_LABELS: Record<string, string> = {
   sine: msg('Sinus'), triangle: msg('Dreieck'), saw: msg('Sägezahn'), square: msg('Rechteck'), noise: msg('Rauschen'), pink: msg('Rosa Rauschen'), lfsr: msg('Chip-Rauschen'),
   table: msg('Wellentabelle'), sample: msg('Sample'),
   random: msg('Zufall'), off: msg('Aus'), lp: msg('Tiefpass'), hp: msg('Hochpass'), bp: msg('Bandpass'),
+  soft: msg('Weich'), tube: msg('Röhre'), hard: msg('Hart'), fold: msg('Faltung'),
+  wood: msg('Holz'), metal: msg('Metall'), glass: msg('Glas'), skin: msg('Fell'), string: msg('Saite'),
+  classic: msg('Klassisch'), hall: msg('Saal'),
 };
 
 /**

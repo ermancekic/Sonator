@@ -1,7 +1,8 @@
 // Server-only input schemas. REST routes and MCP tools both parse with these inside the Store, so they share one
 // validation layer. Ranges mirror PATCH_PARAMS (src/patch.ts); tests/engine.test.ts keeps the two in step.
 import { z } from 'zod';
-import { FILTER_TYPES, LFO_SHAPES, MAX_ARP_STEPS, MAX_SEQ_STEPS, MAX_TABLE_STEPS, WAVES } from './patch.js';
+import { BODY_MATERIALS, DRIVE_TYPES, FILTER_TYPES, LFO_SHAPES, MAX_ARP_STEPS, MAX_SEQ_STEPS, MAX_TABLE_STEPS, MAX_UNISON, WAVES } from './patch.js';
+import { REVERB_TYPES } from './rules.js';
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/, 'Use 1-100 letters, digits, _ or -.');
 const ref = z.string().min(1).max(100);
@@ -10,8 +11,8 @@ const tags = z.array(z.string().max(80)).max(30);
 const unit = z.number().min(0).max(1);
 const seed = z.number().int().min(0).max(0xffffffff);
 export const assetKind = z.enum(['sfx', 'music']);
-export const profilePreset = z.enum(['chiptune-8bit', 'chiptune-16bit', 'synthwave', 'lofi', 'custom']);
-export const SFX_CATEGORY_IDS = ['coin', 'laser', 'explosion', 'powerup', 'hit', 'jump', 'blip', 'click', 'alarm', 'footstep', 'confirm', 'cancel', 'whoosh', 'creature', 'glitch', 'jingle', 'magic', 'random'] as const;
+export const profilePreset = z.enum(['chiptune-8bit', 'chiptune-16bit', 'synthwave', 'lofi', 'techno', 'custom']);
+export const SFX_CATEGORY_IDS = ['coin', 'laser', 'explosion', 'powerup', 'hit', 'jump', 'blip', 'click', 'alarm', 'footstep', 'confirm', 'cancel', 'whoosh', 'creature', 'glitch', 'jingle', 'magic', 'impact', 'random'] as const;
 export const sfxCategory = z.enum(SFX_CATEGORY_IDS);
 
 // --- synth voice -----------------------------------------------------------------------------------------------------
@@ -23,6 +24,9 @@ const osc = z.object({
 }).strict();
 const adsr = z.object({ attack: z.number().min(0).max(5), decay: z.number().min(0.001).max(5), sustain: unit, release: z.number().min(0.001).max(10) }).strict();
 const seqDefault = { volume: [], pitch: [], duty: [], rate: 60, loop: -1, release: -1 };
+const unisonDefault = { voices: 1, detune: 25 };
+const bodyDefault = { material: 'wood' as const, mix: 0, freq: 220, decay: 0.3, tone: 0.5, keyTrack: 0 };
+const varyDefault = { pitch: 0, level: 0, tone: 0, time: 0, phase: 0 };
 export const patch = z.object({
   osc1: osc, osc2: osc, fm: z.number().min(0).max(12), amp: adsr,
   pitchEnv: z.object({
@@ -42,19 +46,30 @@ export const patch = z.object({
   arp: z.object({ steps: z.array(z.number().min(-24).max(24)).max(MAX_ARP_STEPS), rate: z.number().min(1).max(60), loop: z.boolean() }).strict(),
   filter: z.object({
     type: z.enum(FILTER_TYPES), cutoff: z.number().min(20).max(20000), resonance: unit,
-    envAmount: z.number().min(-96).max(96), keyTrack: unit, env: adsr,
+    envAmount: z.number().min(-96).max(96), keyTrack: unit, env: adsr, velocity: z.number().min(0).max(48).default(0),
   }).strict(),
   fx: z.object({
     drive: unit, bits: z.number().int().min(1).max(16), downsample: z.number().int().min(1).max(64), chorus: unit,
     phaser: unit.default(0), phaserRate: z.number().min(0.05).max(10).default(0.5),
+    driveType: z.enum(DRIVE_TYPES).default('soft'), tone: z.number().min(200).max(20000).default(20000),
   }).strict(),
   gain: z.number().min(-60).max(12),
+  unison: z.object({ voices: z.number().int().min(1).max(MAX_UNISON), detune: z.number().min(0).max(100) }).strict().default(unisonDefault),
+  body: z.object({
+    material: z.enum(BODY_MATERIALS), mix: unit, freq: z.number().min(20).max(8000), decay: z.number().min(0.01).max(5), tone: unit, keyTrack: unit,
+  }).strict().default(bodyDefault),
+  vary: z.object({
+    pitch: z.number().min(0).max(50), level: z.number().min(0).max(12), tone: z.number().min(0).max(24), time: z.number().min(0).max(0.5), phase: unit,
+  }).strict().default(varyDefault),
 }).strict();
 const patchValue = z.union([z.number(), z.string().max(100), z.boolean(), z.array(z.number()).max(MAX_TABLE_STEPS)]);
 const sends = z.object({ reverb: unit, delay: unit }).strict();
-const reverb = z.object({ size: unit, damp: unit, level: unit }).strict();
+// A master saved before the reverb type, the pre-delay and the clipper existed keeps its sound: classic, no pre-delay, no clipping.
+const reverbFields = { size: unit, damp: unit, level: unit, type: z.enum(REVERB_TYPES), predelay: z.number().min(0).max(0.25) };
+const reverb = z.object({ ...reverbFields, type: reverbFields.type.default('classic'), predelay: reverbFields.predelay.default(0) }).strict();
 const delay = z.object({ time: z.number().min(0.01).max(2), feedback: z.number().min(0).max(0.9), level: unit }).strict();
-const master = z.object({ gain: z.number().min(-24).max(12), reverb, delay, limiter: z.boolean() }).strict();
+const masterClip = z.number().min(0).max(24);
+const master = z.object({ gain: z.number().min(-24).max(12), reverb, delay, limiter: z.boolean(), clip: masterClip.default(0) }).strict();
 
 // --- documents -------------------------------------------------------------------------------------------------------
 const pitch = z.number().min(0).max(127);
@@ -161,7 +176,10 @@ export const editScope = z.object({
 const target = { layerId: id.optional(), trackId: id.optional(), laneId: id.optional() };
 const notation = z.string().min(1).max(4000);
 export const operation = z.discriminatedUnion('op', [
-  z.object({ op: z.literal('set_master'), gain: master.shape.gain.optional(), reverb: reverb.partial().optional(), delay: delay.partial().optional(), limiter: z.boolean().optional() }).strict(),
+  z.object({
+    op: z.literal('set_master'), gain: master.shape.gain.optional(), reverb: z.object(reverbFields).partial().strict().optional(), delay: delay.partial().optional(),
+    limiter: z.boolean().optional(), clip: masterClip.optional(),
+  }).strict(),
   z.object({ op: z.literal('set_instrument'), ...target, preset: id.optional(), patch: patch.optional(), kit: id.optional() }).strict(),
   z.object({ op: z.literal('patch_params'), ...target, params: z.record(z.string().max(40), patchValue) }).strict(),
   z.object({ op: z.literal('sfx_generate'), category: sfxCategory, seed: seed.optional() }).strict(),

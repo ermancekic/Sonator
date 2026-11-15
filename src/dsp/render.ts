@@ -1,9 +1,9 @@
 // Browser-safe. Turns documents into audio. The same code renders exports on the server and playback in the browser,
 // and its output does not depend on how the caller slices its process() calls.
-import { PPQ, type AudioDocument, type Automation, type Inserts, type Master, type MusicDocument, type Renderer, type SampleData, type SfxDocument } from '../types.js';
+import { PPQ, type Adsr, type AudioDocument, type Automation, type Inserts, type Master, type MusicDocument, type Patch, type Renderer, type SampleData, type SfxDocument } from '../types.js';
 import { automationValue, chordTimeline, flattenTrack } from '../timeline.js';
 import { FLAM_SECONDS } from '../notation.js';
-import { Compressor, Delay, Eq, Limiter, Reverb, tailSeconds } from './effects.js';
+import { Clipper, Compressor, Delay, Eq, HallReverb, Limiter, Reverb, tailSeconds } from './effects.js';
 import { dbToGain, exp, gainToDb, mixSeed } from './math.js';
 import { Channel, QUANTUM, voiceSeconds, type ChannelSettings, type NoteArticulation } from './voice.js';
 
@@ -20,41 +20,66 @@ interface BlockMixer {
   renderBlock(left: Float32Array, right: Float32Array, count: number): void;
 }
 
-/** Channels summed into the master bus: reverb and delay sends, master gain, limiter. */
-export class Mixer implements BlockMixer {
-  readonly channels: Channel[];
-  /** Frames rendered so far, before limiter latency. */
-  position = 0;
-  private readonly reverb: Reverb | null;
+/** The end of both mixers: the reverb and delay returns, then master gain, clipper and limiter. */
+class MasterBus {
+  readonly reverbBus = new Float32Array(QUANTUM);
+  readonly delayBus = new Float32Array(QUANTUM);
+  /** Frames the output lags behind the input. */
+  readonly latency: number;
+  private readonly reverb: Reverb | HallReverb | null;
   private readonly delay: Delay | null;
+  private readonly clipper: Clipper | null;
   private readonly limiter: Limiter | null;
   private readonly gain: number;
-  private readonly reverbBus = new Float32Array(QUANTUM);
-  private readonly delayBus = new Float32Array(QUANTUM);
 
-  constructor(readonly sampleRate: number, channels: ChannelSettings[], master: Master) {
-    this.channels = channels.map(settings => new Channel(sampleRate, settings));
-    this.reverb = master.reverb.level > 0 && channels.some(channel => channel.sends.reverb > 0) ? new Reverb(sampleRate, master.reverb) : null;
-    this.delay = master.delay.level > 0 && channels.some(channel => channel.sends.delay > 0) ? new Delay(sampleRate, master.delay) : null;
+  constructor(sampleRate: number, master: Master, wantsReverb: boolean, wantsDelay: boolean) {
+    this.reverb = !(master.reverb.level > 0 && wantsReverb) ? null : master.reverb.type === 'hall' ? new HallReverb(sampleRate, master.reverb) : new Reverb(sampleRate, master.reverb);
+    this.delay = master.delay.level > 0 && wantsDelay ? new Delay(sampleRate, master.delay) : null;
+    this.clipper = master.clip > 0 ? new Clipper(master.clip) : null;
     this.limiter = master.limiter ? new Limiter(sampleRate) : null;
     this.gain = dbToGain(master.gain);
+    this.latency = (this.clipper?.latency ?? 0) + (this.limiter?.latency ?? 0);
   }
 
-  /** Frames the output lags behind the input. */
-  get latency() { return this.limiter?.latency ?? 0; }
   /** Largest gain reduction the limiter applied so far, in dB (0 = none). */
   get limiterReductionDb() { return this.limiter ? Math.max(0, -gainToDb(this.limiter.minGain)) : 0; }
 
+  /** Empties the send buses for the next block. */
+  clear(count: number) { this.reverbBus.fill(0, 0, count); this.delayBus.fill(0, 0, count); }
+
+  /** Adds what the send buses return to the mix and finishes it in place. */
+  finish(left: Float32Array, right: Float32Array, count: number) {
+    const { gain } = this;
+    this.reverb?.process(this.reverbBus, left, right, count);
+    this.delay?.process(this.delayBus, left, right, count);
+    if (gain !== 1) for (let i = 0; i < count; i++) { left[i] *= gain; right[i] *= gain; }
+    this.clipper?.process(left, right, count);
+    this.limiter?.process(left, right, count);
+  }
+}
+
+/** Channels summed into the master bus. */
+export class Mixer implements BlockMixer {
+  readonly channels: Channel[];
+  /** Frames rendered so far, before the latency of the master bus. */
+  position = 0;
+  private readonly master: MasterBus;
+
+  constructor(readonly sampleRate: number, channels: ChannelSettings[], master: Master) {
+    this.channels = channels.map(settings => new Channel(sampleRate, settings));
+    this.master = new MasterBus(sampleRate, master, channels.some(channel => channel.sends.reverb > 0), channels.some(channel => channel.sends.delay > 0));
+  }
+
+  get latency() { return this.master.latency; }
+  get limiterReductionDb() { return this.master.limiterReductionDb; }
+
   /** Overwrites left/right with the next count frames; count is at most QUANTUM. */
   renderBlock(left: Float32Array, right: Float32Array, count: number) {
-    const { reverbBus, delayBus, gain } = this;
+    const { reverbBus, delayBus } = this.master;
     left.fill(0, 0, count); right.fill(0, 0, count);
-    reverbBus.fill(0, 0, count); delayBus.fill(0, 0, count);
+    this.master.clear(count);
     for (const channel of this.channels) channel.render(left, right, reverbBus, delayBus, count);
-    this.reverb?.process(reverbBus, left, right, count);
-    this.delay?.process(delayBus, left, right, count);
-    if (gain !== 1) for (let i = 0; i < count; i++) { left[i] *= gain; right[i] *= gain; }
-    this.limiter?.process(left, right, count);
+    this.master.finish(left, right, count);
     this.position += count;
   }
 }
@@ -114,13 +139,24 @@ export interface RenderOptions {
   samples?: Map<string, SampleData>;
 }
 
+/** The envelope at its longest: vary.time stretches decay and release of single notes by up to this much. */
+const longestAmp = (patch: Patch): Adsr => patch.vary.time > 0
+  ? { ...patch.amp, decay: patch.amp.decay * Math.pow(2, patch.vary.time), release: patch.amp.release * Math.pow(2, patch.vary.time) } : patch.amp;
+/**
+ * Seconds the body, the oversampled drive and the tone filter of a patch ring on after its voices ended. The body
+ * counts until it is 48 dB down: its last fifth is below what anyone hears, and a render that waited for it would
+ * end in silence.
+ */
+const ringSeconds = ({ body, fx }: Patch) =>
+  (body.mix > 0 ? body.decay * 0.8 : 0) + (fx.drive > 0 && fx.driveType !== 'soft' ? 0.001 : 0) + (fx.tone < 20000 ? 4 / fx.tone : 0);
+
 /** Length of a sound effect in seconds: the last release plus the effect tail, capped at SFX_MAX_SECONDS. */
 export function sfxSeconds(doc: SfxDocument): number {
   let end = 0;
   for (const layer of doc.layers) {
     if (layer.muted) continue;
-    const { amp } = layer.patch;
-    const chorus = layer.patch.fx.chorus > 0 || layer.patch.fx.phaser > 0 ? 0.02 : 0;
+    const amp = longestAmp(layer.patch);
+    const chorus = (layer.patch.fx.chorus > 0 || layer.patch.fx.phaser > 0 ? 0.02 : 0) + ringSeconds(layer.patch);
     end = Math.max(end, layer.start + voiceSeconds(amp, layer.length) + chorus);
     // Reverb and echoes ring on after the loud part: the whole note when it sustains, only its start when it is percussive.
     const tail = tailSeconds(doc.master, layer.sends.reverb, layer.sends.delay);
@@ -201,7 +237,7 @@ export function songTailSeconds(doc: MusicDocument, only?: string[]): number {
   for (const track of doc.tracks) {
     if (only ? !only.includes(track.id) : track.muted) continue;
     const patches = track.kind === 'synth' ? [track.patch] : track.kit.lanes.map(lane => lane.patch);
-    for (const patch of patches) tail = Math.max(tail, patch.amp.release, patch.amp.sustain < 0.25 ? patch.amp.decay : 0);
+    for (const patch of patches) { const amp = longestAmp(patch); tail = Math.max(tail, Math.max(amp.release, amp.sustain < 0.25 ? amp.decay : 0) + ringSeconds(patch)); }
     tail = Math.max(tail, tailSeconds(doc.master, sendLevel(track, 'reverb'), sendLevel(track, 'delay')));
   }
   return Math.min(SONG_TAIL_MAX, tail) + 0.05;
@@ -305,32 +341,25 @@ class BusMixer implements BlockMixer {
   /** Song tick at the start of the next block. */
   tick = 0;
   private readonly buses: TrackBus[];
-  private readonly reverb: Reverb | null;
-  private readonly delay: Delay | null;
-  private readonly limiter: Limiter | null;
-  private readonly gain: number;
-  private readonly reverbBus = new Float32Array(QUANTUM);
-  private readonly delayBus = new Float32Array(QUANTUM);
+  private readonly master: MasterBus;
   private readonly silent = new Float32Array(QUANTUM);
 
   constructor(readonly sampleRate: number, channels: ChannelSettings[], buses: BusSpec[], master: Master, private readonly barTicks: number) {
     this.channels = channels.map(settings => new Channel(sampleRate, settings));
     this.buses = buses.map(spec => new TrackBus(spec, sampleRate));
     const wants = (kind: 'reverb' | 'delay') => buses.some(bus => bus.sends[kind] > 0 || bus.automation.some(lane => lane.param === kind && lane.points.some(point => point.value > 0)));
-    this.reverb = master.reverb.level > 0 && wants('reverb') ? new Reverb(sampleRate, master.reverb) : null;
-    this.delay = master.delay.level > 0 && wants('delay') ? new Delay(sampleRate, master.delay) : null;
-    this.limiter = master.limiter ? new Limiter(sampleRate) : null;
-    this.gain = dbToGain(master.gain);
+    this.master = new MasterBus(sampleRate, master, wants('reverb'), wants('delay'));
   }
 
-  get latency() { return this.limiter?.latency ?? 0; }
-  get limiterReductionDb() { return this.limiter ? Math.max(0, -gainToDb(this.limiter.minGain)) : 0; }
+  get latency() { return this.master.latency; }
+  get limiterReductionDb() { return this.master.limiterReductionDb; }
 
   renderBlock(left: Float32Array, right: Float32Array, count: number) {
-    const { reverbBus, delayBus, gain, silent } = this;
+    const { silent } = this;
+    const { reverbBus, delayBus } = this.master;
     const bar = 1 + this.tick / this.barTicks;
     left.fill(0, 0, count); right.fill(0, 0, count);
-    reverbBus.fill(0, 0, count); delayBus.fill(0, 0, count);
+    this.master.clear(count);
     for (const bus of this.buses) {
       bus.left.fill(0, 0, count); bus.right.fill(0, 0, count);
       const pitch = bus.pitch ? automationValue(bus.pitch, bar) : 0, cutoff = bus.cutoff ? automationValue(bus.cutoff, bar) : 0;
@@ -343,10 +372,7 @@ class BusMixer implements BlockMixer {
       bus.insert(count);
     }
     for (const bus of this.buses) bus.mix(count, bar, bus.spec.duckSource >= 0 ? this.buses[bus.spec.duckSource] : null, left, right, reverbBus, delayBus);
-    this.reverb?.process(reverbBus, left, right, count);
-    this.delay?.process(delayBus, left, right, count);
-    if (gain !== 1) for (let i = 0; i < count; i++) { left[i] *= gain; right[i] *= gain; }
-    this.limiter?.process(left, right, count);
+    this.master.finish(left, right, count);
     this.position += count;
   }
 }

@@ -126,7 +126,7 @@ export function DeleteDialog({ target, name, busy, ready, error, onConfirm, onCl
   </>;
 }
 
-export const PROFILE_PRESETS: ProfilePreset[] = ['chiptune-8bit', 'chiptune-16bit', 'synthwave', 'lofi', 'custom'];
+export const PROFILE_PRESETS: ProfilePreset[] = ['chiptune-8bit', 'chiptune-16bit', 'synthwave', 'lofi', 'techno', 'custom'];
 export const SFX_CATEGORY_LABELS: Record<SfxCategory, string> = {
   coin: msg('Münze'),
   laser: 'Laser',
@@ -145,6 +145,7 @@ export const SFX_CATEGORY_LABELS: Record<SfxCategory, string> = {
   glitch: 'Glitch',
   jingle: 'Jingle',
   magic: msg('Magie'),
+  impact: msg('Aufprall'),
   random: msg('Zufall'),
 };
 

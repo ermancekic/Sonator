@@ -101,7 +101,7 @@ describe('patch parameters', () => {
   });
   it('lists every built-in in the catalog', () => {
     const catalog = presetCatalog();
-    expect(Object.keys(catalog.profiles)).toEqual(['chiptune-8bit', 'chiptune-16bit', 'synthwave', 'lofi', 'custom']);
+    expect(Object.keys(catalog.profiles)).toEqual(['chiptune-8bit', 'chiptune-16bit', 'synthwave', 'lofi', 'techno', 'custom']);
     expect(catalog.instruments.length).toBe(INSTRUMENTS.length);
     expect(catalog.sfxCategories.map(category => category.id)).toContain('explosion');
     for (const profile of Object.values(catalog.profiles)) expect(schema.soundProfile.safeParse(profile).success, profile.preset).toBe(true);

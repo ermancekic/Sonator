@@ -9,6 +9,12 @@ export type AssetKind = 'sfx' | 'music';
 export type Wave = 'sine' | 'triangle' | 'saw' | 'square' | 'noise' | 'pink' | 'lfsr' | 'table' | 'sample';
 export type LfoShape = 'sine' | 'triangle' | 'square' | 'random';
 export type FilterType = 'off' | 'lp' | 'hp' | 'bp';
+/** soft: plain tanh. tube: asymmetric and warm. hard: clipping. fold: wavefolding. All but soft are oversampled. */
+export type DriveType = 'soft' | 'tube' | 'hard' | 'fold';
+/** The material of the resonating body: it sets which partials ring and how fast the upper ones die. */
+export type BodyMaterial = 'wood' | 'metal' | 'glass' | 'skin' | 'tube' | 'string';
+/** classic: the original comb reverb. hall: early reflections into a dense, smooth tail. */
+export type ReverbType = 'classic' | 'hall';
 
 /**
  * One oscillator. level 0..1, semi in semitones, detune in cents, duty 0.05..0.95 (square only).
@@ -46,21 +52,41 @@ export interface Patch {
   lfo: { shape: LfoShape; rate: number; delay: number; pitch: number; amp: number; cutoff: number; duty: number };
   /** Chip arpeggio: semitone offsets stepped at rate Hz; [] turns it off; without loop the last step is held. */
   arp: { steps: number[]; rate: number; loop: boolean };
-  filter: { type: FilterType; cutoff: number; resonance: number; envAmount: number; keyTrack: number; env: Adsr };
-  /** drive 0..1, bits 1..16 (16 = off), downsample 1..64 (1 = off), chorus 0..1, phaser 0..1 at phaserRate Hz. */
-  fx: { drive: number; bits: number; downsample: number; chorus: number; phaser: number; phaserRate: number };
+  /** velocity: semitones the cutoff drops for the softest notes, so soft notes are darker. */
+  filter: { type: FilterType; cutoff: number; resonance: number; envAmount: number; keyTrack: number; env: Adsr; velocity: number };
+  /**
+   * drive 0..1 with driveType, bits 1..16 (16 = off), downsample 1..64 (1 = off), tone: a low-pass in Hz after drive
+   * and bit reduction (20000 = off), chorus 0..1, phaser 0..1 at phaserRate Hz.
+   */
+  fx: { drive: number; bits: number; downsample: number; chorus: number; phaser: number; phaserRate: number; driveType: DriveType; tone: number };
   /** Output gain in dB. */
   gain: number;
+  /** Stacked copies of every tonal oscillator (1 = off), spread by up to detune cents: supersaw, hoover, thick basses. */
+  unison: { voices: number; detune: number };
+  /**
+   * A resonating body after the voices: mix 0..1 (0 = off), freq the lowest partial in Hz, decay its ring time in
+   * seconds, tone how strongly the upper partials sound, keyTrack how far freq follows the most recent note.
+   */
+  body: { material: BodyMaterial; mix: number; freq: number; decay: number; tone: number; keyTrack: number };
+  /**
+   * Seeded differences from note to note, so repeats do not sound identical: pitch in cents, level in dB (only
+   * quieter), tone in semitones of cutoff, time as a share of decay and release, phase as the share of a cycle the
+   * oscillators may start at.
+   */
+  vary: { pitch: number; level: number; tone: number; time: number; phase: number };
 }
 
 export interface Sends { reverb: number; delay: number }
 export interface Master {
   /** dB */
   gain: number;
-  reverb: { size: number; damp: number; level: number };
+  /** predelay in seconds before the reverb answers. */
+  reverb: { size: number; damp: number; level: number; type: ReverbType; predelay: number };
   /** time in seconds */
   delay: { time: number; feedback: number; level: number };
   limiter: boolean;
+  /** dB the mix is pushed into a soft clipper before the limiter: louder and denser without pumping; 0 is off. */
+  clip: number;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -175,7 +201,7 @@ export type AudioDocument = SfxDocument | MusicDocument;
 // Projects and assets
 // ---------------------------------------------------------------------------------------------------------------------
 
-export type ProfilePreset = 'chiptune-8bit' | 'chiptune-16bit' | 'synthwave' | 'lofi' | 'custom';
+export type ProfilePreset = 'chiptune-8bit' | 'chiptune-16bit' | 'synthwave' | 'lofi' | 'techno' | 'custom';
 /** The sound profile of a project: the audio counterpart of a visual style guide. */
 export interface SoundProfile {
   preset: ProfilePreset;
@@ -266,14 +292,14 @@ export interface EditScope {
 
 export type SfxCategory =
   | 'coin' | 'laser' | 'explosion' | 'powerup' | 'hit' | 'jump' | 'blip' | 'click' | 'alarm'
-  | 'footstep' | 'confirm' | 'cancel' | 'whoosh' | 'creature' | 'glitch' | 'jingle' | 'magic' | 'random';
+  | 'footstep' | 'confirm' | 'cancel' | 'whoosh' | 'creature' | 'glitch' | 'jingle' | 'magic' | 'impact' | 'random';
 export type PatchValue = number | string | boolean | number[];
 /** layerId for SFX; trackId for a synth track; trackId and laneId for one drum sound. */
 export interface PatchTarget { layerId?: string; trackId?: string; laneId?: string }
 
 export type Operation =
   // shared
-  | { op: 'set_master'; gain?: number; reverb?: Partial<Master['reverb']>; delay?: Partial<Master['delay']>; limiter?: boolean }
+  | { op: 'set_master'; gain?: number; reverb?: Partial<Master['reverb']>; delay?: Partial<Master['delay']>; limiter?: boolean; clip?: number }
   | (PatchTarget & { op: 'set_instrument'; preset?: string; patch?: Patch; kit?: string })
   | (PatchTarget & { op: 'patch_params'; params: Record<string, PatchValue> })
   // sound effects
