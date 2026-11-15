@@ -10,6 +10,13 @@ export interface MixPreset {
   roles: Partial<Record<TrackRole, RoleMix>>;
   /** Cut lows on everything but bass and drums so they own the low end (dB at the frequency). */
   lowCut?: { gain: number; freq: number };
+  /**
+   * Balance against the drum track instead of the melody: it keeps its volume and everything else is placed against
+   * it. Ducking follows the level of its source, so a style whose mix hangs on the kick must not turn the kick down.
+   */
+  anchor?: 'drums';
+  /** Levels by role in dB against the anchor, where the style departs from the general balance table. */
+  balance?: Partial<Record<TrackRole, number>>;
 }
 
 const lofiTop: Partial<EqInsert> = { highGain: -8, highFreq: 6000 };
@@ -64,16 +71,20 @@ export const MIX_PRESETS: Record<string, MixPreset> = {
     lowCut: { gain: -12, freq: 200 },
   },
   techno: {
-    description: 'Hard techno and rave: everything but the drums ducks deep under the kick, the bass stays dry and low, stabs and leads get a short dark room and a quick echo, and the master is pushed 6 dB into the clipper. Put the kick on the first drum track (role drums) and hats and percussion on a second one (role percussion).',
+    description: 'Hard techno and rave: the kick keeps its level and everything else is balanced against it and ducks deep under it, the bass stays dry and low, stabs and leads get a short dark room and a quick echo, and the master is pushed 6 dB into the clipper. Put the kick on a drum track of its own with the role drums and hats and percussion on a second one with the role percussion.',
     master: { reverb: { size: 0.35, damp: 0.6, level: 0.3, type: 'hall', predelay: 0.008 }, delay: { beats: 0.75, feedback: 0.3, level: 0.2 }, clip: 6 },
     roles: {
       bass: { duck: { amount: 14, release: 0.1 }, eq: { highGain: -6, highFreq: 2500 } },
       melody: { reverb: 0.2, delay: 0.18, duck: { amount: 5, release: 0.1 } }, counter: { reverb: 0.2, delay: 0.15, duck: { amount: 5, release: 0.1 } },
       harmony: { reverb: 0.25, duck: { amount: 7, release: 0.12 } }, pad: { reverb: 0.35, duck: { amount: 10, release: 0.14 } },
       arp: { reverb: 0.15, delay: 0.2, duck: { amount: 6, release: 0.1 } }, texture: { reverb: 0.3, duck: { amount: 8, release: 0.14 } }, fx: { reverb: 0.35, delay: 0.2 },
-      drums: { reverb: 0.04, comp: { threshold: -14, ratio: 4, attack: 0.008, release: 0.08, makeup: 2 } }, percussion: { reverb: 0.12, duck: { amount: 4, release: 0.08 } },
+      // No compressor on the kick: it is clipped flat already, and a compressor would only let its click through and turn its body down.
+      drums: { reverb: 0.04 }, percussion: { reverb: 0.12, duck: { amount: 4, release: 0.08 } },
     },
     lowCut: { gain: -12, freq: 220 },
+    anchor: 'drums',
+    // The bass is as loud as the kick before it ducks; in the mix the kick pushes it down by up to 14 dB.
+    balance: { drums: 0, bass: 0, melody: -4, counter: -6, percussion: -7, arp: -7, harmony: -8, pad: -9, fx: -8, texture: -12 },
   },
   ambient: {
     description: 'Floating: very long reverb and echoes, soft dynamics, nothing ducks.',
@@ -84,12 +95,30 @@ export const MIX_PRESETS: Record<string, MixPreset> = {
 };
 export const MIX_PRESET_NAMES = Object.keys(MIX_PRESETS);
 
+/** The track the others duck under: the first audible one with the role drums, else the first drum track. */
+export const drumTrack = (doc: MusicDocument, roles: Map<string, TrackRole>) =>
+  doc.tracks.find(track => !track.muted && roles.get(track.id) === 'drums') ?? doc.tracks.find(track => !track.muted && track.kind === 'drums');
+
+/**
+ * How balance_mix should level a song for a preset: the track that keeps its volume (undefined: the melody) and the
+ * offsets of single tracks against it.
+ */
+export function mixPresetBalance(doc: MusicDocument, name: string, roles: Map<string, TrackRole>): { reference?: string; targets: Record<string, number> } {
+  const preset = MIX_PRESETS[name];
+  const targets: Record<string, number> = {};
+  for (const track of doc.tracks) {
+    const offset = preset?.balance?.[roles.get(track.id) ?? 'counter'];
+    if (offset !== undefined) targets[track.id] = offset;
+  }
+  return { ...(preset?.anchor === 'drums' && drumTrack(doc, roles) ? { reference: drumTrack(doc, roles)!.id } : {}), targets };
+}
+
 /** The operations that apply a mix preset to a song whose tracks have the given roles. */
 export function mixPresetOperations(doc: MusicDocument, name: string, roles: Map<string, TrackRole>): Operation[] {
   const preset = MIX_PRESETS[name];
   if (!preset) throw new Error(`UNKNOWN_PRESET: There is no mix preset ${name}. Presets: ${MIX_PRESET_NAMES.join(', ')}.`);
   const operations: Operation[] = [];
-  const drums = doc.tracks.find(track => !track.muted && (roles.get(track.id) === 'drums' || track.kind === 'drums'));
+  const drums = drumTrack(doc, roles);
   const beat = 60 / doc.bpm;
   const delay = preset.master.delay;
   operations.push({

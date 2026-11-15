@@ -7,7 +7,7 @@ import { createRng } from '../src/dsp/math.js';
 import { createSfxRenderer, createSongRenderer, renderAll, sfxSeconds } from '../src/dsp/render.js';
 import { applyOperations, createDocument, migrateDocument, validateDocument } from '../src/engine.js';
 import { IDIOMS } from '../src/idioms.js';
-import { MIX_PRESET_NAMES, mixPresetOperations } from '../src/mix-presets.js';
+import { MIX_PRESET_NAMES, MIX_PRESETS, mixPresetBalance, mixPresetOperations } from '../src/mix-presets.js';
 import { PATCH_PARAMS, defaultPatch, makePatch, mutatePatch, paramSpec, patchProblems } from '../src/patch.js';
 import { DEFAULT_MASTER, DRUM_KITS, generateSfx, INSTRUMENTS, PROFILE_PRESETS } from '../src/presets.js';
 import type { Master, MusicDocument, Operation, SfxDocument, TrackRole } from '../src/types.js';
@@ -588,6 +588,19 @@ describe('hard techno from the library', () => {
     expect(track('kick').inserts?.duck).toBeUndefined();
     // Every other style leaves the clipper off.
     for (const name of MIX_PRESET_NAMES.filter(entry => entry !== 'techno')) expect(mixPresetOperations(doc, name, new Map())[0], name).toMatchObject({ op: 'set_master', clip: 0 });
+    // The kick is clipped flat already: no compressor on it. And the style balances against the kick, which keeps
+    // its volume, because the ducking under it follows its level; the other styles balance against the melody.
+    expect(track('kick').inserts?.comp).toBeUndefined();
+    const roles = new Map<string, TrackRole>([['kick', 'drums'], ['perc', 'percussion'], ['rumble', 'bass'], ['acid', 'arp'], ['stabs', 'harmony']]);
+    expect(mixPresetBalance(doc, 'techno', roles)).toEqual({ reference: 'kick', targets: { kick: 0, perc: -7, rumble: 0, acid: -7, stabs: -8 } });
+    for (const name of MIX_PRESET_NAMES.filter(entry => entry !== 'techno')) {
+      expect(mixPresetBalance(doc, name, roles), name).toEqual({ targets: {} });
+      expect(MIX_PRESETS[name].anchor, name).toBeUndefined();
+    }
+    // The role decides which drum track the others duck under, not the order of the tracks.
+    const swapped = { ...doc, tracks: [track('perc'), track('kick'), ...doc.tracks.slice(2)] };
+    expect(mixPresetBalance(swapped, 'techno', roles).reference).toBe('kick');
+    expect(mixPresetOperations(swapped, 'techno', roles).find(operation => operation.op === 'set_inserts' && operation.trackId === 'rumble')).toMatchObject({ duck: { source: 'kick' } });
   });
   it('gets loud with the clipper while the limiter stays idle, on a low end the kick owns', () => {
     const doc = arrangement();

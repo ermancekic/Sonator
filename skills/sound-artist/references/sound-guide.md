@@ -1,6 +1,6 @@
 # Sound Guide
 
-Version 2026-11-15.3 · `sonator://sound-guide`
+Version 2026-11-15.4 · `sonator://sound-guide`
 
 Working rules for sound effects and music made with Sonator, plus the review checklists that `record_review` expects. Sonator is a deterministic synthesizer: you set notes and parameters, it renders them. You decide what sounds right.
 
@@ -146,7 +146,7 @@ Insert effects (`set_inserts`) solve the common mix problems:
 
 - **Low-end hygiene:** EQ `lowGain` -12 at `lowFreq` 150–250 Hz on pads, keys and leads that crowd the bass band (the critic reports `LOW_END_CROWD`).
 - **Masking:** when `audibility` of a lead falls under about 25 %, raise it, cut the masking track's band (EQ `midGain` -3 to -6 dB around the lead's centroid), or move one part by an octave.
-- **Sidechain ducking:** `duck` {source: the drum track, amount 4–8 dB, release 0.1–0.2 s} on pads or bass gives the pumping of house, synthwave and lo-fi and keeps the kick clear.
+- **Sidechain ducking:** `duck` {source: the drum track, amount 4–8 dB, release 0.1–0.2 s} on pads or bass gives the pumping of house, synthwave and lo-fi and keeps the kick clear. Ducking follows the level of its source: it reaches the full `amount` when the source track peaks at -12 dBFS or above, track volume included, and less below that. So do not turn the drum track down to make room; keep it near its own level and balance the others against it (`balance_mix` with `reference` set to that track).
 - **Compression:** `comp` {threshold -24 to -12, ratio 2–4} evens out a part with big velocity swings; heavier settings flatten it.
 - **Lo-fi colour:** EQ `highGain` -6 to -12 above 5–8 kHz, plus `fx.bits`/`fx.downsample` on the patch.
 - **Loudness without pumping:** `set_master` `clip` 3–8 dB pushes the mix into a soft clipper before the limiter. Peaks are shaved instead of turned down, so the mix gets louder and denser while `limiterReductionDb` stays near 0. Use it for club music with a loud target (-10 LUFS and above); leave it at 0 for quiet, dynamic music.
@@ -160,7 +160,7 @@ The genre is a kick, what happens between the kicks, and loudness. Harmony barel
 - **Rumble.** The space between the kicks is filled by the `rumble-bass` instrument playing `bass-rumble` (three falling sixteenths after every kick) on the root one or two octaves below the riff, ducked 12–14 dB under the kick. Its `fx.tone` (150–250 Hz) sets how much growl comes through. An off-beat bass (`bass-offbeat-techno`) is the lighter alternative.
 - **Riffs.** `acid-glide` or `acid-screech` with `bass-acid-303` and a `cutoff` automation that opens over 8 or 16 bars; `rave-stab` with `comp-rave-stabs` on one minor chord; `hoover` with one voice and `melody-hoover-riff`, slides written as `~`; `supersaw` for the breakdown. `phrygian-techno` (`i | i | i | II`) is all the harmony it needs.
 - **Arrangement.** Sixteen- or thirty-two-bar blocks: kick and rumble, add hats, add the clap, bring in the riff with its filter closed, open it, break down (drop the kick and rumble, keep stabs or a pad and a riser from `noise-sweep`), then `kick-roll-drop` back in. Automate `cutoff` and `volume` rather than writing new notes.
-- **Mix.** `apply_mix_preset` `techno`: deep ducking, a short dark hall, `clip` 6. Check the result: the kick track should be the loudest stem by several dB, `bandsDb` strongest in sub and bass, `limiterReductionDb` under 2 dB with the clipper doing the work. If the limiter still works hard, lower track volumes or raise `clip`, not the master gain.
+- **Mix.** `apply_mix_preset` `techno`: the kick keeps its volume and has no compressor, everything else is balanced against it (the rumble level with the kick before it ducks, the lead 4 dB under it, percussion and acid 7, stabs 8) and ducks deep under it, with a short dark hall and `clip` 6. When you rebalance later, use `balance_mix` with `reference` set to the kick track. Check the result: the kick track should be the loudest stem by several dB, `bandsDb` strongest in sub and bass, `limiterReductionDb` under 2 dB with the clipper doing the work. If the limiter still works hard, lower track volumes or raise `clip`, not the master gain.
 
 You cannot hear whether a kick hits. Read its stem: fundamental at 45–55 Hz, sub and bass bands within a few dB of each other, lower mids 8–12 dB down, and a length that ends before the next beat (0.4 s at 150 bpm). Then ask the user to listen.
 

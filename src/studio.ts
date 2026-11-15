@@ -417,10 +417,13 @@ export class Studio {
   }
 
   /** RMS of every audible track of a document on its own, stored or not. */
-  private async stemLevels(projectId: string, document: MusicDocument): Promise<Map<string, number>> {
+  private async stemLevels(projectId: string, source: MusicDocument): Promise<Map<string, number>> {
     const rate = this.store.getProject(projectId).profile.sampleRate;
     const samples = this.samplesFor(projectId).data;
     const levels = new Map<string, number>();
+    // A clipped master squashes a loud stem and leaves a quiet one alone, so the levels would depend on the master gain:
+    // measure such a song through a master that only passes the signal on.
+    const document = source.master.clip > 0 ? { ...source, master: { ...source.master, clip: 0, limiter: false } } : source;
     for (const track of document.tracks) {
       if (track.muted || !track.clips.length) continue;
       const stem = await this.drain(createSongRenderer(document, rate, { only: [track.id], samples }));
@@ -435,8 +438,8 @@ export class Studio {
     const document = candidate ?? revision.document;
     if (document.kind !== 'music' || !report.music) throw new AppError('WRONG_KIND', 'balance_mix balances songs; for a sound effect use set_master or normalize_loudness.');
     const roles = this.roles(document);
-    const levels = candidate
-      ? await this.stemLevels(asset.projectId, candidate)
+    const levels = candidate || document.master.clip > 0
+      ? await this.stemLevels(asset.projectId, document)
       : new Map(report.music.tracks.filter(track => track.notes > 0 && (track.activeRmsDb ?? track.rmsDb) > -90).map(track => [track.id, track.activeRmsDb ?? track.rmsDb]));
     const ref = reference ?? [...roles].find(([id, role]) => role === 'melody' && levels.has(id))?.[0] ?? [...levels].sort((a, b) => b[1] - a[1])[0]?.[0];
     if (!ref || !levels.has(ref)) throw new AppError('NOTHING_TO_BALANCE', 'No audible track to balance against.');

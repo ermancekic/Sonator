@@ -7,7 +7,7 @@ import { applyOperations, LIMITS, morphDocuments } from './engine.js';
 import { findIdioms, IDIOMS, type Idiom } from './idioms.js';
 import { parseMidi } from './midi.js';
 import { songFromMidi } from './midi-import.js';
-import { MIX_PRESET_NAMES, MIX_PRESETS, mixPresetOperations } from './mix-presets.js';
+import { MIX_PRESET_NAMES, MIX_PRESETS, mixPresetBalance, mixPresetOperations } from './mix-presets.js';
 import { progressionOf, sequenceOf, ticksPerBar } from './music.js';
 import { formatDrums, formatLines } from './notation.js';
 import { keySpelling } from './theory.js';
@@ -306,10 +306,12 @@ export function createMcpServer(store: Store, studio: Studio, exportDir: string,
     const { asset, revision } = store.getAsset(input.assetId);
     if (revision.document.kind !== 'music') throw new AppError('WRONG_KIND', 'Mix presets are for songs.');
     const scope = { allowMixChanges: true };
-    let operations = mixPresetOperations(revision.document, input.preset, studio.roles(revision.document));
+    const roles = studio.roles(revision.document);
+    let operations = mixPresetOperations(revision.document, input.preset, roles);
     let candidate = applyOperations(revision.document, operations, scope).document as MusicDocument;
     if (input.balance !== false) {
-      const balance = await studio.balanceTracks(input.assetId, {}, undefined, candidate);
+      const { reference, targets } = mixPresetBalance(candidate, input.preset, roles);
+      const balance = await studio.balanceTracks(input.assetId, targets, reference, candidate);
       operations = [...operations, ...balance.operations];
       if (balance.operations.length) candidate = applyOperations(candidate, balance.operations, scope).document as MusicDocument;
     }

@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readOggComments } from '../src/encode.js';
+import { createSongRenderer, renderAll } from '../src/dsp/render.js';
 import { createDocument, applyOperations, fullScope } from '../src/engine.js';
 import { encodeMidi } from '../src/midi.js';
 import { encodeWav } from '../src/wav.js';
@@ -322,6 +323,30 @@ describe('hard techno through MCP', () => {
     expect(track('rumble').inserts?.duck).toMatchObject({ source: 'kick' });
     const lane = track('kick');
     expect(lane.kind === 'drums' && lane.kit.lanes.find(entry => entry.id === 'kick')!.patch.fx).toMatchObject({ drive: 0.95, driveType: 'hard', tone: 4500 });
+    // The kick keeps the level it had (a new track starts at -6 dB) and stays uncompressed; the rest is placed against it.
+    expect(track('kick').volume).toBe(-6);
+    expect(track('kick').inserts?.comp).toBeUndefined();
+    // So the ducking under it works at full depth: right after each kick the rumble is at least 10 dB down, and it
+    // comes back up before the next one. Measured on the stored song with a master that only passes the signal on.
+    const stored = (await app.inject(`/api/assets/${created.asset.id}`)).json<{ revision: { document: MusicDocument } }>().revision.document;
+    const flat: MusicDocument = { ...stored, master: { ...stored.master, clip: 0, limiter: false, gain: 0 } };
+    const unducked: MusicDocument = { ...flat, tracks: flat.tracks.map(entry => entry.id === 'rumble' ? { ...entry, inserts: { ...entry.inserts, duck: undefined } } : entry) };
+    const rumbleInMix = (song: MusicDocument) => {
+      const both = renderAll(createSongRenderer(song, 44100, { only: ['kick', 'rumble'] })).left, kick = renderAll(createSongRenderer(song, 44100, { only: ['kick'] })).left;
+      return both.map((value, index) => value - kick[index]);
+    };
+    const beat = 60 / 150;
+    const level = (signal: Float32Array, sixteenth: number) => {
+      let sum = 0, count = 0;
+      for (let hit = 4; hit < 12; hit++) {
+        const from = Math.round((hit * beat + sixteenth * beat / 4) * 44100), to = Math.round((hit * beat + (sixteenth + 1) * beat / 4) * 44100);
+        for (let i = from; i < to; i++) { sum += signal[i] * signal[i]; count++; }
+      }
+      return 10 * Math.log10(sum / count + 1e-12);
+    };
+    const ducked = rumbleInMix(flat), free = rumbleInMix(unducked);
+    expect(level(free, 1) - level(ducked, 1)).toBeGreaterThan(10);
+    expect(level(free, 3) - level(ducked, 3)).toBeLessThan(level(free, 1) - level(ducked, 1) - 4);
 
     const result = await rpc<ToolResult>(app, 'tools/call', { name: 'inspect_asset', arguments: { assetId: created.asset.id } });
     const { analysis } = JSON.parse(result.content.at(-1)!.text!) as { analysis: AnalysisReport };
