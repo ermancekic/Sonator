@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MutableRefObject, type PointerEvent as ReactPointerEvent } from 'react';
+import type { KeySpelling } from '../src/theory';
 import type { Note, Pattern } from '../src/types';
 import { CANVAS_FONT, DATA, THEME } from './canvas-theme';
 import { useT } from './i18n';
@@ -26,6 +27,8 @@ export interface PianoRollProps {
   beatTicks: number;
   /** Pitch classes of the song key; rows outside it are darker. */
   scale: Set<number> | null;
+  /** How the song key spells notes (keySpelling): the hover names notes as the server does. */
+  spelling: KeySpelling;
   editable: boolean;
   snap: number;
   tool: 'draw' | 'select';
@@ -60,7 +63,7 @@ const position = (tick: number, barTicks: number, beatTicks: number) =>
 
 /** Piano roll of one pattern: draw, move, resize, select and delete notes. Every finished gesture is one edit. */
 export function PianoRoll(props: PianoRollProps) {
-  const { pattern, barTicks, beatTicks, scale, editable, snap, tool, zoom, selection, onSelection, onEdit, audition, hold, onHover, onFocus } = props;
+  const { pattern, barTicks, beatTicks, scale, spelling, editable, snap, tool, zoom, selection, onSelection, onEdit, audition, hold, onHover, onFocus } = props;
   const t = useT();
   const gesture = useRef<Gesture | null>(null);
   const draftRef = useRef<Draft | null>(null);
@@ -122,6 +125,7 @@ export function PianoRoll(props: PianoRollProps) {
       context.fillRect(0, y, KEYS_WIDTH - 1, ROW);
       context.fillStyle = COLORS.keyLine;
       if (pc === 0 || pc === 5) context.fillRect(0, y + ROW - 1, KEYS_WIDTH - 1, 1);
+      // Every C row is labelled as an octave landmark, in any key; the hover names that row B#3 in C# minor or F# major.
       if (pc === 0) { context.fillStyle = COLORS.keyLabel; context.fillText(noteName(pitch), 6, y + ROW / 2 + 0.5); }
     }
     context.fillStyle = COLORS.octave;
@@ -201,7 +205,7 @@ export function PianoRoll(props: PianoRollProps) {
     const p = point(event);
     const pitch = pitchAtY(p.y, geometry), tick = Math.max(0, p.x / zoom);
     props.pointerTick.current = tick;
-    if (!p.onKeys && !p.onBar) onHover(`${noteName(pitch)} · ${position(Math.min(tick, window - 1), barTicks, beatTicks)}`);
+    if (!p.onKeys && !p.onBar) onHover(`${noteName(pitch, spelling)} · ${position(Math.min(tick, window - 1), barTicks, beatTicks)}`);
     const current = gesture.current;
     const notes = pattern.notes;
     if (!current) {

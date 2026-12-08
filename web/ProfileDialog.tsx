@@ -2,13 +2,12 @@ import { useState } from 'react';
 import { SCALE_NAMES } from '../src/theory';
 import type { PresetCatalog, ProfilePreset, Project, SoundProfile, Wave } from '../src/types';
 import { useT } from './i18n';
-import { SCALE_LABELS } from './song-helpers';
+import { SCALE_LABELS, TONICS } from './song-helpers';
 import { Icon, IconButton } from './icons';
 import { OPTION_LABELS } from './patch-helpers';
 import './profile.css';
 
 const WAVES: Wave[] = ['sine', 'triangle', 'saw', 'square', 'noise', 'pink', 'lfsr'];
-const TONICS = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'];
 const METERS = ['4/4', '3/4', '2/4', '5/4', '6/8', '7/8', '12/8'];
 const PRESETS: ProfilePreset[] = ['chiptune-8bit', 'chiptune-16bit', 'synthwave', 'lofi', 'techno', 'custom'];
 

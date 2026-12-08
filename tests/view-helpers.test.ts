@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { keySpelling } from '../src/theory.js';
 import {
   clampOffset, fitTimeline, formatDb, formatDuration, formatPan, noteName, offsetFromDrag, pxAt, resolveShortcut, unitAt, zoomAt, zoomStep,
 } from '../web/view-helpers.js';
@@ -88,6 +89,14 @@ describe('audio labels', () => {
     expect(noteName(127)).toBe('G9');
     expect(noteName(69.3)).toBe('A4 +30 ct');
     expect(noteName(68.75)).toBe('A4 −25 ct');
+  });
+
+  it('spells notes as the song key does where one is at hand, with sharps elsewhere', () => {
+    const fMajor = keySpelling('F', 'major'), eMajor = keySpelling('E', 'major');
+    expect([70, 63, 77].map(pitch => noteName(pitch, fMajor))).toEqual(['Bb4', 'Eb4', 'F5']);
+    expect([68, 75, 66].map(pitch => noteName(pitch, eMajor))).toEqual(['G#4', 'D#5', 'F#4']);
+    expect(noteName(70.3, fMajor)).toBe('Bb4 +30 ct');
+    expect([70, 63].map(pitch => noteName(pitch))).toEqual(['A#4', 'D#4']);
   });
 
   it('formats levels and pan positions', () => {

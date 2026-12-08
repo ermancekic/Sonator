@@ -6,7 +6,7 @@ import { critique } from './critic.js';
 import { estimateKey, keyFit, lowestNote, RELATIVE_MARGIN, scaleShare, shareNotes, tonicCues } from './key-estimate.js';
 import { barRanges } from './music.js';
 import { hasPitch } from './patch.js';
-import { chordTimeline, flattenTrack, ticksPerBar, type ChordSpan, type TimelineNote } from './timeline.js';
+import { chordTimeline, flattenTrack, metre, ticksPerBar, type ChordSpan, type TimelineNote } from './timeline.js';
 import { CHORD_TONE_SHARE, keySpelling, nameChord, noteName, parseChord, parseNote, pitchClass, romanNumeral, scalePitchClasses, type ParsedChord } from './theory.js';
 import { PPQ, type AnalysisReport, type Issue, type MusicDocument, type PlanReport, type SongKey, type SynthTrack, type Track, type TrackStats } from './types.js';
 
@@ -40,16 +40,14 @@ function soundWindow(notes: TimelineNote[], from: number, to: number) {
 const harmonyNotes = (doc: MusicDocument, spans: ChordSpan[]) => doc.tracks.filter(track => !track.muted && tonal(track)).flatMap(track => flattenTrack(doc, track, spans));
 
 /**
- * Where a bar may hold a second chord, in ticks from the bar line: on a whole beat (a dotted quarter in 6/8, 9/8 and
- * 12/8), in the middle of even metres and on both beats next to the middle of odd ones (2+1 and 1+2 in 3/4, 3+2 and 2+3
- * in 5/4).
+ * Where a bar may hold a second chord, in ticks from the bar line: on a whole pulse of the metre (a dotted quarter in
+ * 6/8, 9/8 and 12/8), in the middle of even metres and on both pulses next to the middle of odd ones (2+1 and 1+2 in
+ * 3/4, 3+2 and 2+3 in 5/4).
  */
 function barSplits(doc: MusicDocument): number[] {
-  const [count, unit] = doc.timeSignature;
-  const compound = unit >= 8 && count % 3 === 0 && count > 3;
-  const beat = PPQ * 4 / unit * (compound ? 3 : 1), beats = compound ? count / 3 : count;
-  if (beats < 2) return [];
-  return beats % 2 === 0 ? [beats / 2 * beat] : [Math.ceil(beats / 2) * beat, Math.floor(beats / 2) * beat];
+  const { pulses, pulseTicks } = metre(doc);
+  if (pulses < 2) return [];
+  return pulses % 2 === 0 ? [pulses / 2 * pulseTicks] : [Math.ceil(pulses / 2) * pulseTicks, Math.floor(pulses / 2) * pulseTicks];
 }
 
 /** The chord of every bar, from the notes of all audible pitched tracks weighted by how long they sound in the bar. */

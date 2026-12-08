@@ -6,6 +6,17 @@ import { followPitch, followShifts, parseChord, tonicChord, type ParsedChord } f
 export const ticksPerBar = (doc: Pick<MusicDocument, 'timeSignature'>) => PPQ * 4 * doc.timeSignature[0] / doc.timeSignature[1];
 export const beatTicks = (doc: Pick<MusicDocument, 'timeSignature'>) => PPQ * 4 / doc.timeSignature[1];
 
+/**
+ * The pulse a bar is felt in. Compound metres (6, 9 or 12 eighths or sixteenths) group their notes in threes: 6/8 has two
+ * dotted-quarter pulses, 9/16 three dotted eighths. Every other metre pulses on its note value (3/8 and 7/8 on eighths,
+ * 6/4 on quarters). The analysis splits bars, the critic weighs beats and the MIDI file clicks on these pulses.
+ */
+export function metre(doc: Pick<MusicDocument, 'timeSignature'>): { compound: boolean; pulses: number; pulseTicks: number } {
+  const [count, unit] = doc.timeSignature;
+  const compound = count > 3 && count % 3 === 0 && (unit === 8 || unit === 16);
+  return { compound, pulses: compound ? count / 3 : count, pulseTicks: PPQ * 4 / unit * (compound ? 3 : 1) };
+}
+
 /** plan is optional: its roles name the bass track, which plays the slash notes of slash chords. */
 export type TimelineDoc = Pick<MusicDocument, 'timeSignature' | 'bars' | 'key' | 'chords' | 'plan'>;
 /** One chord of the chord track as a tick range; chord is null for "no chord". */

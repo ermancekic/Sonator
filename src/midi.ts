@@ -2,6 +2,7 @@
 import { flattenTrack } from './music.js';
 import { FLAM_SECONDS } from './notation.js';
 import { INSTRUMENTS } from './presets.js';
+import { metre } from './timeline.js';
 import { PPQ, type MusicDocument, type Patch, type SongKey } from './types.js';
 
 const vlq = (value: number): number[] => {
@@ -80,8 +81,8 @@ export function encodeMidi(doc: MusicDocument): Uint8Array {
   const microseconds = Math.round(60_000_000 / doc.bpm);
   const { fifths, minor } = keySignature(doc.key);
   const [numerator, denominator] = doc.timeSignature;
-  // MIDI clocks (24 per quarter) per metronome click: the beat, or the dotted beat of compound meters (36 in 6/8).
-  const click = (numerator % 3 === 0 && numerator > 3 && denominator >= 8 ? 3 : 1) * 96 / denominator;
+  // MIDI clocks (24 per quarter) per metronome click: the pulse of the metre, dotted in compound ones (36 in 6/8).
+  const click = (metre(doc).compound ? 3 : 1) * 96 / denominator;
   const named = doc.key.scale !== 'major' && doc.key.scale !== 'minor';
   const tracks: number[][] = [[
     0, ...meta(0x51, [(microseconds >>> 16) & 255, (microseconds >>> 8) & 255, microseconds & 255]),

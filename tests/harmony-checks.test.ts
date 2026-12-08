@@ -176,6 +176,20 @@ describe('the critic', () => {
     expect(critic.metrics.strongBeatChordTonePct).toBe(100);
     expect(critic.findings.map(finding => finding.code)).not.toContain('STRONG_BEAT_NONCHORD');
   });
+  it('weighs the pulses the analysis splits on: three dotted beats in 9/8 and in 9/16', () => {
+    for (const [meter, pulse] of [[[9, 8], 6], [[9, 16], 3]] as [[number, number], number][]) {
+      const label = meter.join('/');
+      // The analysis names a second chord where the third pulse brings one.
+      expect(chordsPerBar(song({ meter }, { pad: ['e-piano', `[C4 E4 G4]:${2 * pulse} [B3 D4 G4]:${pulse}`], bass: ['sub-bass', `C3:${2 * pulse} G2:${pulse}`] })), label).toEqual(['C G']);
+      // The critic weighs all three: a chord tone on the first pulse and none on the other two is a third of them.
+      const critic = analyze(song({ meter, chords: Array<string>(8).fill('C').join(' | '), roles: [['lead', 'melody']] }, {
+        pad: ['warm-pad', ...Array<string>(8).fill(`[C4 E4 G4]:${3 * pulse}`)],
+        lead: ['soft-lead', ...Array<string>(8).fill(`C5:${pulse} D5:${pulse} F5:${pulse}`)],
+      })).music.critic!;
+      expect(critic.metrics.strongBeatChordTonePct, label).toBe(33);
+      expect(critic.findings.map(finding => finding.code), label).toContain('STRONG_BEAT_NONCHORD');
+    }
+  });
   it('needs a quarter rest to breathe, also in 6/8', () => {
     const melody = (bar: string) => analyze(song({ meter: [6, 8], roles: [['lead', 'melody']] }, { lead: ['soft-lead', ...Array<string>(8).fill(bar)] })).music.critic!;
     const eighths = melody('C5:2 D5:2 r:2 E5:2 F5:2 r:2');

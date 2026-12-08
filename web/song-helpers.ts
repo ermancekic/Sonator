@@ -62,6 +62,8 @@ export const FOLLOW_OPTIONS: { value: FollowMode | 'off'; label: string; descrip
 ];
 
 /** Names of the scales in the interface's source language, by scale id. */
+/** The tonics the key menus offer. */
+export const TONICS = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'];
 export const SCALE_LABELS: Record<string, string> = {
   major: msg('Dur'), minor: msg('Moll'), dorian: msg('Dorisch'), phrygian: msg('Phrygisch'), lydian: msg('Lydisch'), mixolydian: msg('Mixolydisch'),
   locrian: msg('Lokrisch'), 'harmonic-minor': msg('Harmonisch Moll'), 'melodic-minor': msg('Melodisch Moll'), 'major-pentatonic': msg('Dur-Pentatonik'),

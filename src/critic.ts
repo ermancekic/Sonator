@@ -1,7 +1,7 @@
 // Browser-safe music critic: measures the composition rules of the Sound Guide on the notes as they sound and phrases
 // each finding as the change that would fix it. Findings are hints, not verdicts: a deliberate exception is fine.
 import { PPQ, type CriticFinding, type MusicDocument, type Track, type TrackRole } from './types.js';
-import { chordAt, ticksPerBar, type ChordSpan, type TimelineNote } from './timeline.js';
+import { chordAt, metre, ticksPerBar, type ChordSpan, type TimelineNote } from './timeline.js';
 import { nameChord, noteName, parseChord, pitchClass, keySpelling, type ParsedChord } from './theory.js';
 
 export interface CriticStem { id: string; rmsDb: number; bandsDb: number[] }
@@ -62,14 +62,14 @@ export function trackRoles(doc: MusicDocument, timelines: Map<string, TimelineNo
 }
 
 /**
- * Ticks inside a bar that carry the metre's weight: beat 1, and the middle of even bars. Compound metres count dotted
- * quarters: 6/8 and 12/8 weigh the first and the middle one (beats 1 and 3 of 12/8, like 1 and 3 of 4/4), 9/8 all three.
+ * Ticks inside a bar that carry the metre's weight: beat 1, and the middle of even bars. Compound metres count their
+ * dotted pulses (metre): 6/8 and 12/8 weigh the first and the middle one (beats 1 and 3 of 12/8, like 1 and 3 of 4/4),
+ * 9/8 and 9/16 all three.
  */
 function strongTicks(doc: MusicDocument): number[] {
-  const [beats, unit] = doc.timeSignature;
-  const beat = PPQ * 4 / unit;
-  if (unit === 8 && beats % 3 === 0) return beats % 6 === 0 ? [0, beats / 2 * beat] : Array.from({ length: beats / 3 }, (_, index) => index * 3 * beat);
-  if (beats % 2 === 0 && beats >= 4) return [0, beats / 2 * beat];
+  const { compound, pulses, pulseTicks } = metre(doc);
+  if (compound) return pulses % 2 === 0 ? [0, pulses / 2 * pulseTicks] : Array.from({ length: pulses }, (_, index) => index * pulseTicks);
+  if (pulses % 2 === 0 && pulses >= 4) return [0, pulses / 2 * pulseTicks];
   return [0];
 }
 

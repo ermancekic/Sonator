@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { previewOperations } from '../src/engine';
-import { scalePitchClasses } from '../src/theory';
+import { keySpelling, scalePitchClasses } from '../src/theory';
 import type { Clip, DrumLane, FollowMode, MusicDocument, Note, Operation } from '../src/types';
 import { Arrangement, HEAD_WIDTH, ZoomButtons } from './Arrangement';
 import { clipAt, duplicateClip, fits, lastUsedBar, moveClip, nextPatternId, nextTrackId, placeClip, removeClip } from './arrangement-helpers';
@@ -78,6 +78,7 @@ export function MusicEditor(props: EditorProps<MusicDocument>) {
   const pattern = track ? track.patterns.find(entry => entry.id === patternChoice[track.id]) ?? track.patterns[0] : undefined;
   const patternTicks = pattern ? pattern.bars * barTicks : 0;
   const scale = useMemo(() => scalePitchClasses(shown.key.tonic, shown.key.scale), [shown.key.tonic, shown.key.scale]);
+  const spelling = useMemo(() => keySpelling(shown.key.tonic, shown.key.scale), [shown.key.tonic, shown.key.scale]);
   const only = useMemo(() => soloFilter(shown, solo), [shown, solo]);
   const canEditTrack = editable && !!track && !track.locked;
   // The project's own instruments come first; the server resolves names in the same order.
@@ -467,7 +468,7 @@ export function MusicEditor(props: EditorProps<MusicDocument>) {
         </div>
         <div className="panel-content note-editor">
           {pattern && track?.kind === 'synth' && <PianoRoll
-            pattern={pattern} barTicks={barTicks} beatTicks={beatTicks} scale={scale} editable={canEditTrack} snap={snap} tool={tool} zoom={rollZoom}
+            pattern={pattern} barTicks={barTicks} beatTicks={beatTicks} scale={scale} spelling={spelling} editable={canEditTrack} snap={snap} tool={tool} zoom={rollZoom}
             selection={selection} onSelection={setSelection} onEdit={editNotes} audition={auditionPitch} patternTick={patternTick}
             hold={holdExternalChanges} onHover={setHover} onFocus={() => { focus.current = 'notes'; }} onZoom={setRollZoom}
             pointerTick={pointerTick} lastLength={lastLength}

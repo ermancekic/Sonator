@@ -8,7 +8,7 @@ import { MasterControls } from './MasterControls';
 import { TRACK_SLIDERS, slider, trackOperation } from './mix-helpers';
 import { ParamSlider, PatchEditor } from './PatchEditor';
 import { player } from './player';
-import { chordsOperation, chordText, cleanChordText, SCALE_LABELS } from './song-helpers';
+import { chordsOperation, chordText, cleanChordText, SCALE_LABELS, TONICS } from './song-helpers';
 import { AutomationLanes, InsertEffects, type Commit, type Preview } from './TrackProduction';
 import { useSongPlaying } from './use-playhead';
 import { formatPan } from './view-helpers';
@@ -16,7 +16,6 @@ import { formatPan } from './view-helpers';
 /** The intensity layers of adaptive music. */
 const INTENSITIES = [1, 2, 3, 4];
 
-const TONICS = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'];
 const METERS: [number, number][] = [[4, 4], [3, 4], [2, 4], [5, 4], [6, 8], [7, 8], [12, 8]];
 const POLYPHONY = slider('polyphony', 1, 16, 8, '', '', { integer: true });
 const SWING = slider('swing', 0, 0.6, 0, '', '');

@@ -1,3 +1,5 @@
+import { noteName as spelt, type Spelling } from '../src/theory';
+
 /**
  * A horizontal view of a timeline. `zoom` is pixels per unit and `offset` the unit at the left edge;
  * the unit is whatever the editor measures in: seconds, beats or ticks.
@@ -77,12 +79,15 @@ export function resolveShortcut(event: ShortcutEvent, blocked = false): Shortcut
   return null;
 }
 
-const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-/** Name of a MIDI note number: 60 is C4, 69 is A4. A fraction shows its distance to the nearest note in cents: `A4 +30 ct`. */
-export function noteName(pitch: number) {
+/**
+ * Name of a MIDI note number: 60 is C4, 69 is A4. With a song key's spelling (keySpelling) it is spelt as the server
+ * spells it (Bb4 in F major); without one, with sharps. A fraction shows its distance to the nearest note in cents:
+ * `A4 +30 ct`.
+ */
+export function noteName(pitch: number, spelling?: Spelling) {
   const nearest = Math.round(pitch);
   const cents = Math.round((pitch - nearest) * 100);
-  const name = `${NOTE_NAMES[((nearest % 12) + 12) % 12]}${Math.floor(nearest / 12) - 1}`;
+  const name = spelt(nearest, spelling);
   return cents ? `${name} ${cents > 0 ? '+' : '−'}${Math.abs(cents)} ct` : name;
 }
 

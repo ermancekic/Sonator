@@ -8,7 +8,7 @@ import { encodeMidi, keyFifths, parseMidi } from '../src/midi.js';
 import { formatProgression, parseProgression } from '../src/notation.js';
 import { swungTick } from '../src/dsp/render.js';
 import { readScore } from '../src/score-text.js';
-import { flattenTrack } from '../src/timeline.js';
+import { flattenTrack, metre, ticksPerBar } from '../src/timeline.js';
 import { degreePitch, followShifts, keySpelling, nameChord, noteName, parseChord, romanNumeral, tonicChord, voiceChord } from '../src/theory.js';
 import type { FollowMode, MusicDocument, Operation, PlanRole, SongKey } from '../src/types.js';
 
@@ -202,6 +202,22 @@ describe('swing and metre', () => {
     expect([0, 24, 48, 72, 26, 32].map(tick => swungTick(sixteenths, tick))).toEqual([0, 36, 48, 84, 38, 32]);
     expect([0, 24, 48, 64, 144].map(tick => swungTick(eighths, tick))).toEqual([0, 24, 72, 64, 168]);
     expect([0, 72, 144].map(tick => swungTick({ swing: 0.5, timeSignature: [3, 16] }, tick))).toEqual([0, 72, 144]);
+  });
+  it('feels 6, 9 and 12 eighths or sixteenths in dotted pulses and every other metre in its note value', () => {
+    const compound = ['6/8', '9/8', '12/8', '6/16', '9/16', '12/16'];
+    for (const unit of [2, 4, 8, 16]) for (let count = 1; count <= 12; count++) {
+      const signature = `${count}/${unit}`, timeSignature: [number, number] = [count, unit];
+      const { compound: isCompound, pulses, pulseTicks } = metre({ timeSignature });
+      expect(isCompound, signature).toBe(compound.includes(signature));
+      expect(pulses * pulseTicks, signature).toBe(ticksPerBar({ timeSignature }));
+      // The MIDI file's metronome clicks on the same pulse, in MIDI clocks (24 per quarter).
+      const bytes = encodeMidi(createDocument({ kind: 'music', bpm: 120, key: { tonic: 'C', scale: 'major' }, timeSignature, bars: 1, tracks: [] }) as MusicDocument);
+      const at = bytes.findIndex((byte, index) => byte === 0xff && bytes[index + 1] === 0x58 && bytes[index + 2] === 4);
+      expect(bytes[at + 5], signature).toBe((isCompound ? 3 : 1) * 96 / unit);
+    }
+    expect(([[6, 8], [9, 16], [12, 8], [3, 8], [7, 8], [6, 4], [2, 2]] as [number, number][]).map(timeSignature => Object.values(metre({ timeSignature })))).toEqual([
+      [true, 2, 144], [true, 3, 72], [true, 4, 144], [false, 3, 48], [false, 7, 48], [false, 6, 96], [false, 2, 192],
+    ]);
   });
   it('keeps chords at their place in the bar when the time signature changes', () => {
     const doc = applyOperations(createDocument({ kind: 'music', bpm: 120, key: { tonic: 'C', scale: 'major' }, bars: 2, tracks: [] }), [
