@@ -153,6 +153,19 @@ describe('chords per bar', () => {
   });
 });
 
+describe('clashes', () => {
+  // An eighth of F4 against a held E4 is short, so it counts only as an accent: where it begins on a beat.
+  const clashes = (meter: [number, number], held: string, lead: string) => analyze(song({ meter }, { pad: ['warm-pad', held], lead: ['soft-lead', lead] })).music.clashes;
+  it('accents the pulses of a compound metre: the second dotted beat of 6/8, not its weak third eighth', () => {
+    expect(clashes([6, 8], 'E4:12', 'r:6 F4:2 r:4')).toEqual([{ bar: 1, beat: 4, a: 'pad E4', b: 'lead F4', beats: 0.5 }]);
+    expect(clashes([6, 8], 'E4:12', 'r:4 F4:2 r:6')).toEqual([]);
+  });
+  it('keeps the beats of a simple metre', () => {
+    expect(clashes([4, 4], 'E4:16', 'r:4 F4:2 r:10')).toEqual([{ bar: 1, beat: 2, a: 'pad E4', b: 'lead F4', beats: 0.5 }]);
+    expect(clashes([4, 4], 'E4:16', 'r:2 F4:2 r:12')).toEqual([]);
+  });
+});
+
 describe('the critic', () => {
   const waltzBass = ['C2:4 r:8', 'G2:4 r:8', 'G2:4 r:8', 'D3:4 r:8', 'A2:4 r:8', 'E2:4 r:8', 'F2:4 r:8', 'C3:4 r:8'];
   const waltzPad = ['C4 E4 G4', 'C4 E4 G4', 'B3 D4 G4', 'B3 D4 G4', 'A3 C4 E4', 'A3 C4 E4', 'A3 C4 F4', 'A3 C4 F4'].map(chord => `r:4 [${chord}]:4 [${chord}]:4`);

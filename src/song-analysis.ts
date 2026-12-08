@@ -289,9 +289,13 @@ export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right
   }
   const inKeyPct = pitched ? Math.round(inKey / pitched * 100) : 100;
 
-  // Sustained semitone clashes between different tracks: the most common unintended dissonance.
+  // Sustained semitone clashes between different tracks: the most common unintended dissonance. A beat is the dotted
+  // pulse in compound metres (both pulses of 6/8, not its weak third eighth), elsewhere the note value but at least a
+  // quarter.
   const clashes: MusicReport['clashes'] = [];
   const synths = audible.filter(tonal);
+  const { compound, pulseTicks } = metre(doc);
+  const beatGrid = compound ? pulseTicks : Math.max(PPQ * 4 / doc.timeSignature[1], PPQ);
   for (let a = 0; a < synths.length && clashes.length < MAX_LISTED; a++) {
     for (let b = a + 1; b < synths.length && clashes.length < MAX_LISTED; b++) {
       const first = timelines.get(synths[a].id)!, second = timelines.get(synths[b].id)!;
@@ -304,9 +308,8 @@ export function analyzeSong(doc: MusicDocument, mix: { left: Float32Array; right
           if (distance % 12 !== 1) continue;  // A minor second or minor ninth at any octave
           const overlap = Math.min(note.start + note.length, other.start + other.length) - Math.max(note.start, other.start);
           const at = Math.max(note.start, other.start);
-          // Sustained (a beat or more), or accented (begins on a beat and lasts an eighth); unaccented short passing tones pass.
-          const beatLength = PPQ * 4 / doc.timeSignature[1];
-          if (overlap < PPQ && !(overlap >= PPQ / 2 && (at % barTicks) % Math.max(beatLength, PPQ) === 0)) continue;
+          // Sustained (a quarter or more), or accented (begins on a beat and lasts an eighth); unaccented short passing tones pass.
+          if (overlap < PPQ && !(overlap >= PPQ / 2 && (at % barTicks) % beatGrid === 0)) continue;
           if (clashes.length < MAX_LISTED) clashes.push({
             bar: Math.floor(at / barTicks) + 1, beat: round((at % barTicks) / (PPQ * 4 / doc.timeSignature[1]) + 1, 2),
             a: `${synths[a].id} ${noteName(note.pitch, spelling)}`, b: `${synths[b].id} ${noteName(other.pitch, spelling)}`, beats: round(overlap / PPQ, 2),
