@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAgentPulse } from './agent-pulse';
 import type { MidiImportReport } from '../src/midi-import';
 import type {
   ApplyRequest, ApplyResult, Asset, AssetDetail, AssetKind, CreateAssetInput, EditScope, McpStatus, Operation, Patch, PresetCatalog, Project,
@@ -93,6 +94,8 @@ export default function App() {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [presets, setPresets] = useState<PresetCatalog | null>(null);
   const [mcpStatus, setMcpStatus] = useState<McpStatus | null>(null);
+  // The status mark pulses while an agent's request runs and for a moment after it.
+  const mcpPulse = useAgentPulse(mcpStatus);
   const [mcpBusy, setMcpBusy] = useState(false);
   const [mcpError, setMcpError] = useState('');
   const [createName, setCreateName] = useState('');
@@ -921,7 +924,7 @@ export default function App() {
         {/* Editors show a chip here through a portal, e.g. to enable audio after the first click. */}
         <div className="top-slot" id="top-slot"/>
         <button
-          className={`connection mcp-trigger${mcpRunning ? '' : ' offline'}${mcpRunning && mcpStatus?.activeRequests ? ' busy' : ''}`}
+          className={`connection mcp-trigger${mcpRunning ? '' : ' offline'}${mcpRunning && mcpPulse ? ' busy' : ''}`}
           onClick={() => showDialog('mcp')}
           aria-haspopup="dialog"
           aria-expanded={dialog === 'mcp'}
