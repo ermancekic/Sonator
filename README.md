@@ -70,6 +70,12 @@
 - MCP runs with an inspect-before-finish gate
 - Agent status and a stdio bridge
 
+## Generated example
+
+[![Citadel of Dawn: the overview of all 36 bars, with sections, tracks and the level of every bar](docs/assets/examples/citadel-of-dawn.png)](docs/assets/examples/citadel-of-dawn.ogg)
+
+[Citadel of Dawn](docs/assets/examples/citadel-of-dawn.ogg) (Ogg, 83 s): an epic hybrid-orchestral piece in D minor, composed by Gemini 4 Neon (XHigh) in the Antigravity CLI, working in Sonator over MCP.
+
 ## What agents see
 
 ![A song as inspect_asset shows it: piano roll, chords per bar and the level of every bar](docs/assets/inspect-score.png)
