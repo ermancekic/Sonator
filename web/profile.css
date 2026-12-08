@@ -1,4 +1,4 @@
-/* Sound-profile dialog and saving instruments to the project bank. Colours come from styles.css. */
+/* Sound-profile dialog and saving instruments to the project bank. Theme colours are studio tokens. */
 
 .modal.profile-modal {
   width: min(760px, calc(100vw - 32px));
@@ -25,15 +25,17 @@
   gap: 8px;
   margin: 0;
   padding: 10px 12px 12px;
-  border: 1px solid var(--line-group);
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
 }
 
+/* Fieldset titles are section labels. */
 .profile-grid legend {
   padding: 0 6px;
-  color: var(--label);
-  font-size: 11px;
-  letter-spacing: 0.05em;
+  color: var(--text-faint);
+  font-size: var(--text-2xs);
+  font-weight: 650;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
@@ -41,26 +43,34 @@
   grid-column: 1 / -1;
 }
 
-.profile-grid .form-row {
+/* A label beside its control. Not studio's .form-row, which stacks labels above inputs. */
+.profile-row {
   display: grid;
   grid-template-columns: minmax(110px, 0.8fr) minmax(0, 1.4fr);
   align-items: center;
   gap: 8px;
-  font-size: 12px;
-  color: var(--label);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
 }
 
-.profile-grid .form-row input,
-.profile-grid .form-row select,
-.profile-grid .form-row textarea {
+.profile-row input:not([type="checkbox"]),
+.profile-row select,
+.profile-row textarea {
   width: 100%;
   min-width: 0;
+}
+
+.profile-row.inline-check {
+  margin-left: 0;
+}
+
+.profile-row.inline-check input {
+  justify-self: start;
 }
 
 .profile-grid textarea {
   resize: vertical;
   min-height: 64px;
-  font: inherit;
 }
 
 .form-pair {
@@ -71,8 +81,18 @@
 .wave-checks {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
-  color: var(--text-body);
+  gap: 4px 14px;
+  color: var(--text);
+}
+
+.wave-checks .inline-check {
+  margin-left: 0;
+}
+
+/* studio's .form-hint is a warning; an empty bank is only a hint. */
+.profile-grid fieldset > .form-hint {
+  margin: 0;
+  color: var(--text-faint);
 }
 
 .bank-list {
@@ -89,13 +109,13 @@
   align-items: center;
   gap: 8px;
   padding: 3px 4px 3px 8px;
-  border-radius: 6px;
-  color: var(--text-body);
-  font-size: 12.5px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: var(--text-sm);
 }
 
 .bank-list li:hover {
-  background: var(--raised);
+  background: var(--surface-hover);
 }
 
 .bank-list li span {
@@ -116,7 +136,7 @@
 .bank-open {
   grid-column: 2 / -1;
   justify-self: start;
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 
 @media (max-width: 650px) {

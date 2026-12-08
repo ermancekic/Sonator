@@ -223,11 +223,14 @@ export function Arrangement(props: ArrangementProps) {
           </div>
         </Fragment>;
       })}
+      {/* One row across the whole grid: the buttons are wider than the track heads, so they and the hint share a bar that stays at the left. */}
       <div className="arr-add">
-        <button className="button small" disabled={!editable} onClick={() => onAddTrack('synth')}><Icon name="piano" size={13}/> {t('Synth-Spur')}</button>
-        <button className="button small" disabled={!editable} onClick={() => onAddTrack('drums')}><Icon name="drum" size={13}/> {t('Drum-Spur')}</button>
+        <div className="arr-add-bar">
+          <button className="button small" disabled={!editable} onClick={() => onAddTrack('synth')}><Icon name="piano" size={13}/> {t('Synth-Spur')}</button>
+          <button className="button small" disabled={!editable} onClick={() => onAddTrack('drums')}><Icon name="drum" size={13}/> {t('Drum-Spur')}</button>
+          <span className="arr-hint">{doc.tracks.length ? t('Doppelklick auf einen freien Takt setzt das gewählte Pattern.') : t('Dieser Song hat noch keine Spuren.')}</span>
+        </div>
       </div>
-      <div className="arr-hint">{doc.tracks.length ? t('Doppelklick auf einen freien Takt setzt das gewählte Pattern.') : t('Dieser Song hat noch keine Spuren.')}</div>
       <div className="arr-playhead" ref={playhead}/>
     </div>
   </div>;

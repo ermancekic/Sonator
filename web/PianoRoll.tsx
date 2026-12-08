@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Note, Pattern } from '../src/types';
+import { CANVAS_FONT, DATA, THEME } from './canvas-theme';
 import { useT } from './i18n';
 import {
   addNote, applyEdit, deleteNotes, hitTest, isEmptyEdit, moveNotes, noteKey, notesInRect, pitchAtY, resizeNotes, snapDown, snapRound,
@@ -11,12 +12,12 @@ import { noteName } from './view-helpers';
 export const KEYS_WIDTH = 56;
 const ROW = 12;
 const BLACK = new Set([1, 3, 6, 8, 10]);
-// Canvas cannot read CSS variables cheaply; these are the theme colours of styles.css.
+// The note area is a canvas well: white-key rows on the base surface, black-key rows sunken.
 const COLORS = {
-  bg: '#12171a', rowWhite: '#161c1f', rowBlack: '#12171a', outOfKey: 'rgba(0, 0, 0, 0.28)', octave: '#2d363b',
-  bar: '#46545b', beat: '#2d363b', snap: '#1f272b', outside: 'rgba(8, 11, 13, 0.62)',
-  note: '#c2e79b', noteSelected: '#eaf8d6', noteEdge: 'rgba(17, 21, 24, 0.75)', text: '#e2e7e9', muted: '#8fa3ac',
-  keyWhite: '#d5dcdf', keyBlack: '#232b2f', keyLine: '#9aa7ad', marquee: '#e8b270',
+  bg: THEME.surfaceSunken, rowWhite: THEME.surfaceBase, rowBlack: THEME.surfaceSunken, outOfKey: DATA.outOfKey, octave: THEME.line,
+  bar: THEME.lineHover, beat: THEME.line, snap: THEME.lineSoft, outside: DATA.outside,
+  note: DATA.synth, noteSelected: DATA.synthSelected, noteEdge: DATA.noteEdge, text: THEME.textStrong,
+  keyWhite: THEME.text, keyBlack: THEME.surfaceRaised, keyLine: THEME.textMuted, keyLabel: THEME.surfaceActive, marquee: DATA.marquee,
 };
 
 export interface PianoRollProps {
@@ -113,7 +114,7 @@ export function PianoRoll(props: PianoRollProps) {
       context.setLineDash([]);
     }
     // The keyboard stays put while the notes scroll sideways.
-    context.font = '9px "DM Sans", system-ui, sans-serif';
+    context.font = `9px ${CANVAS_FONT}`;
     context.textBaseline = 'middle';
     for (let row = firstRow; row <= lastRow; row++) {
       const pitch = 127 - row, y = row * ROW - scrollTop, pc = pitch % 12;
@@ -121,7 +122,7 @@ export function PianoRoll(props: PianoRollProps) {
       context.fillRect(0, y, KEYS_WIDTH - 1, ROW);
       context.fillStyle = COLORS.keyLine;
       if (pc === 0 || pc === 5) context.fillRect(0, y + ROW - 1, KEYS_WIDTH - 1, 1);
-      if (pc === 0) { context.fillStyle = '#273035'; context.fillText(noteName(pitch), 6, y + ROW / 2 + 0.5); }
+      if (pc === 0) { context.fillStyle = COLORS.keyLabel; context.fillText(noteName(pitch), 6, y + ROW / 2 + 0.5); }
     }
     context.fillStyle = COLORS.octave;
     context.fillRect(KEYS_WIDTH - 1, 0, 1, height);

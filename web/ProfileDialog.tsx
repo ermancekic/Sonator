@@ -60,37 +60,37 @@ export function ProfileDialog({ project, presets, busy, onSave, onClose }: Profi
       <IconButton type="button" icon="close" label={t('Schließen')} onClick={onClose}/>
     </div>
     <div className="profile-grid">
-      <label className="form-row"><span>{t('Projektname')}</span>
+      <label className="profile-row"><span>{t('Projektname')}</span>
         <input value={name} maxLength={160} onChange={event => setName(event.target.value)}/>
       </label>
-      <label className="form-row"><span>{t('Vorlage')}</span>
+      <label className="profile-row"><span>{t('Vorlage')}</span>
         <select value={profile.preset} onChange={event => loadPreset(event.target.value as ProfilePreset)}>
           {PRESETS.map(preset => <option key={preset} value={preset}>{preset}</option>)}
         </select>
       </label>
       <fieldset>
         <legend>{t('Ausgabe')}</legend>
-        <label className="form-row"><span>{t('Abtastrate')}</span>
+        <label className="profile-row"><span>{t('Abtastrate')}</span>
           <select value={profile.sampleRate} onChange={event => update({ sampleRate: Number(event.target.value) as 44100 | 48000 })}>
             <option value={44100}>44.1 kHz</option><option value={48000}>48 kHz</option>
           </select>
         </label>
-        <label className="form-row"><span>{t('Musik-Lautheit (LUFS)')}</span>
+        <label className="profile-row"><span>{t('Musik-Lautheit (LUFS)')}</span>
           <input type="number" min={-40} max={-6} step={0.5} value={profile.loudness.musicLufs}
             onChange={event => update({ loudness: { ...profile.loudness, musicLufs: number(event.target.value, -40, -6, profile.loudness.musicLufs) } })}/>
         </label>
-        <label className="form-row"><span>{t('SFX-Spitzenpegel (dB)')}</span>
+        <label className="profile-row"><span>{t('SFX-Spitzenpegel (dB)')}</span>
           <input type="number" min={-30} max={0} step={0.5} value={profile.loudness.sfxPeakDb}
             onChange={event => update({ loudness: { ...profile.loudness, sfxPeakDb: number(event.target.value, -30, 0, profile.loudness.sfxPeakDb) } })}/>
         </label>
       </fieldset>
       <fieldset>
         <legend>{t('Neue Songs')}</legend>
-        <label className="form-row"><span>{t('Tempo (BPM)')}</span>
+        <label className="profile-row"><span>{t('Tempo (BPM)')}</span>
           <input type="number" min={20} max={300} value={profile.defaults.bpm}
             onChange={event => update({ defaults: { ...profile.defaults, bpm: number(event.target.value, 20, 300, profile.defaults.bpm) } })}/>
         </label>
-        <label className="form-row"><span>{t('Tonart')}</span>
+        <label className="profile-row"><span>{t('Tonart')}</span>
           <span className="form-pair">
             <select value={profile.defaults.key.tonic} onChange={event => update({ defaults: { ...profile.defaults, key: { ...profile.defaults.key, tonic: event.target.value } } })}>
               {TONICS.map(tonic => <option key={tonic}>{tonic}</option>)}
@@ -100,7 +100,7 @@ export function ProfileDialog({ project, presets, busy, onSave, onClose }: Profi
             </select>
           </span>
         </label>
-        <label className="form-row"><span>{t('Taktart')}</span>
+        <label className="profile-row"><span>{t('Taktart')}</span>
           <select value={profile.defaults.timeSignature.join('/')}
             onChange={event => update({ defaults: { ...profile.defaults, timeSignature: event.target.value.split('/').map(Number) as [number, number] } })}>
             {(METERS.includes(profile.defaults.timeSignature.join('/')) ? METERS : [profile.defaults.timeSignature.join('/'), ...METERS]).map(meter => <option key={meter}>{meter}</option>)}
@@ -109,7 +109,7 @@ export function ProfileDialog({ project, presets, busy, onSave, onClose }: Profi
       </fieldset>
       <fieldset className="profile-wide">
         <legend>{t('Regeln')}</legend>
-        <div className="form-row"><span>{t('Wellenformen')}</span>
+        <div className="profile-row"><span>{t('Wellenformen')}</span>
           <span className="wave-checks">
             {WAVES.map(wave => <label key={wave} className="inline-check">
               <input type="checkbox" checked={!allowed || allowed.includes(wave)} onChange={event => toggleWave(wave, event.target.checked)}/>
@@ -117,16 +117,16 @@ export function ProfileDialog({ project, presets, busy, onSave, onClose }: Profi
             </label>)}
           </span>
         </div>
-        <label className="form-row"><span>{t('Höchstens Spuren')}</span>
+        <label className="profile-row"><span>{t('Höchstens Spuren')}</span>
           <input type="number" min={1} max={16} placeholder={t('beliebig')} value={profile.constraints.maxTracks ?? ''}
             onChange={event => update({ constraints: { ...profile.constraints, maxTracks: event.target.value ? number(event.target.value, 1, 16, 4) : undefined } })}/>
         </label>
-        <label className="form-row inline-check" title={t('Verbindliche Regeln lehnen Änderungen ab, die sie verletzen; sonst gibt es nur Hinweise.')}>
+        <label className="profile-row inline-check" title={t('Verbindliche Regeln lehnen Änderungen ab, die sie verletzen; sonst gibt es nur Hinweise.')}>
           <span>{t('Verbindlich')}</span>
           <input type="checkbox" role="switch" checked={profile.constraints.locked} onChange={event => update({ constraints: { ...profile.constraints, locked: event.target.checked } })}/>
         </label>
       </fieldset>
-      <label className="form-row profile-wide"><span>{t('Klangrichtung')}</span>
+      <label className="profile-row profile-wide"><span>{t('Klangrichtung')}</span>
         <textarea rows={3} maxLength={2000} placeholder={t('Stimmung, Vorbilder, was das Spiel braucht – Agenten lesen das vor jeder Aufgabe.')}
           value={profile.direction} onChange={event => update({ direction: event.target.value })}/>
       </label>

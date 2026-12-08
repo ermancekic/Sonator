@@ -6,5 +6,5 @@ export default defineConfig({
   plugins: [react()],
   build: { outDir: '../dist/web', emptyOutDir: true },
   worker: { format: 'es' },
-  server: { host: '127.0.0.1', proxy: { '/api': 'http://127.0.0.1:4318' } },
+  server: { host: '127.0.0.1', proxy: { '/api/': 'http://127.0.0.1:4318' } },
 });

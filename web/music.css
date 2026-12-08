@@ -1,9 +1,10 @@
-/* Music editor: arrangement, note editors, transport and mixer. Colours come from styles.css. */
+/* Music editor: arrangement, note editors, transport and mixer. Theme colours are studio tokens, data colours the
+   Sonator tokens at the top of styles.css. */
 
 .music-workspace {
   flex-direction: column;
   min-height: 160px;
-  background: var(--bg-deep);
+  background: var(--surface-sunken);
 }
 
 /* --- arrangement ------------------------------------------------------------------------------------------------- */
@@ -27,15 +28,15 @@
 }
 
 .arr-corner,
-.arr-head,
-.arr-add {
+.arr-head {
   position: sticky;
   left: 0;
   z-index: 3;
-  background: var(--panel);
+  background: var(--surface-panel);
   border-right: 1px solid var(--line);
 }
 
+/* The labels of the header rows (Plan, Tracks, Chords) are panel section labels. */
 .arr-corner {
   top: 0;
   z-index: 5;
@@ -43,9 +44,10 @@
   align-items: center;
   padding: 0 12px;
   border-bottom: 1px solid var(--line);
-  color: var(--label);
-  font-size: 10px;
-  letter-spacing: 0.06em;
+  color: var(--text-faint);
+  font-size: var(--text-2xs);
+  font-weight: 650;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
@@ -54,7 +56,7 @@
   top: var(--arr-plan);
   z-index: 4;
   height: 30px;
-  background: var(--topbar);
+  background: var(--surface-panel);
   border-bottom: 1px solid var(--line);
   cursor: pointer;
   user-select: none;
@@ -73,7 +75,7 @@
   position: sticky;
   top: 0;
   z-index: 4;
-  background: var(--topbar);
+  background: var(--surface-panel);
   border-bottom: 1px solid var(--line);
   cursor: pointer;
   user-select: none;
@@ -87,25 +89,26 @@
   align-items: center;
   gap: 5px;
   padding: 0 6px;
-  border: 1px solid #3c5560;
-  border-radius: 4px;
-  background: #1b2a30;
-  color: #b9d3dc;
-  font-size: 10.5px;
+  border: 1px solid var(--data-teal-line);
+  border-radius: var(--radius-xs);
+  background: var(--data-teal-soft);
+  color: var(--data-teal-ink);
+  font-size: var(--text-2xs);
+  font-weight: 500;
   overflow: hidden;
   white-space: nowrap;
 }
 
 .arr-section.stinger {
-  border-color: var(--amber-dim);
-  background: #33291c;
-  color: #f2d3ac;
+  border-color: var(--data-amber-edge);
+  background: var(--data-amber-soft);
+  color: var(--data-amber-ink);
 }
 
 .arr-section.transition {
-  border-color: #5f5a80;
-  background: #24223a;
-  color: #d2cff0;
+  border-color: var(--data-violet-line);
+  background: var(--data-violet-soft);
+  color: var(--data-violet-ink);
 }
 
 .arr-section > span {
@@ -124,7 +127,7 @@
   width: 3px;
   height: 8px;
   border-radius: 1px;
-  background: rgb(255 255 255 / 14%);
+  background: rgb(255 255 255 / 0.14);
 }
 
 .arr-energy b.on {
@@ -138,24 +141,26 @@
   z-index: 4;
   height: 24px;
   border-bottom: 1px solid var(--line);
-  background-color: var(--panel-3);
-  background-image: linear-gradient(to right, var(--line-3) 1px, transparent 1px);
+  background-color: var(--surface-panel);
+  background-image: linear-gradient(to right, var(--line-soft) 1px, transparent 1px);
   cursor: pointer;
   user-select: none;
 }
 
+/* One chord: a tinted block with a full ring. The transparent right border leaves a gap to the next chord. */
 .arr-chord {
   position: absolute;
   top: 3px;
   bottom: 3px;
   display: flex;
   align-items: center;
-  padding: 0 5px;
-  border-left: 2px solid var(--green-dim);
-  border-radius: 0 3px 3px 0;
-  background: rgb(194 231 155 / 8%);
-  color: #d3eab8;
-  font-size: 11px;
+  padding: 0 4px;
+  border-right: 2px solid transparent;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--accent) 9%, transparent) padding-box;
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+  color: var(--data-green-ink);
+  font-size: var(--text-xs);
   font-weight: 600;
   overflow: hidden;
   white-space: nowrap;
@@ -168,8 +173,8 @@
   left: 8px;
   display: flex;
   align-items: center;
-  color: var(--faint);
-  font-size: 11px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
   pointer-events: none;
 }
 
@@ -179,8 +184,8 @@
   bottom: 0;
   padding: 9px 0 0 5px;
   border-left: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 10.5px;
+  color: var(--text-faint);
+  font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   white-space: nowrap;
@@ -191,7 +196,7 @@
   position: absolute;
   top: 0;
   height: 4px;
-  background: var(--amber);
+  background: var(--playhead);
   border-radius: 0 0 2px 2px;
   opacity: 0.9;
   pointer-events: none;
@@ -204,7 +209,7 @@
   left: 0;
   right: 0;
   height: 26px;
-  background: rgb(232 178 112 / 8%);
+  background: color-mix(in srgb, var(--playhead) 8%, transparent);
 }
 
 .arr-cursor {
@@ -215,7 +220,7 @@
   margin-left: -5px;
   border-left: 5px solid transparent;
   border-right: 5px solid transparent;
-  border-bottom: 7px solid var(--amber);
+  border-bottom: 7px solid var(--playhead);
   pointer-events: none;
 }
 
@@ -224,24 +229,43 @@
   align-items: center;
   gap: 7px;
   padding: 0 8px 0 12px;
-  border-bottom: 1px solid var(--line-3);
-  color: var(--text-body);
-  font-size: 12px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--text);
+  font-size: var(--text-sm);
   cursor: pointer;
 }
 
 .arr-head svg {
   flex: none;
-  color: var(--icon);
+  color: var(--text-faint);
+}
+
+/* Track heads are a list: hover and selection change colour only. The selected track is a tint over the whole head,
+   not a bar down its side. */
+.arr-head:hover {
+  background: var(--surface-hover);
 }
 
 .arr-head.selected {
-  background: var(--raised);
-  box-shadow: inset 3px 0 0 var(--green);
+  background: var(--accent-soft);
+  color: var(--text-strong);
+}
+
+.arr-head.selected:hover {
+  background: var(--accent-soft-hover);
+}
+
+.arr-head.selected svg {
+  color: var(--accent);
+}
+
+/* `muted` is also studio's small-label class; a muted track keeps the letter spacing of the others. */
+.arr-head.muted {
+  letter-spacing: normal;
 }
 
 .arr-head.muted .arr-name {
-  color: var(--faint);
+  color: var(--text-faint);
   text-decoration: line-through;
 }
 
@@ -253,50 +277,62 @@
   text-overflow: ellipsis;
 }
 
+/* Mute and solo of a track, in the arrangement and the mixer. The invisible ::after widens the 22×20 button to a
+   28×32 target without reaching its neighbour. */
 button.mini {
+  position: relative;
   flex: none;
   width: 22px;
   height: 20px;
-  border: 1px solid var(--line-button);
-  border-radius: 4px;
-  background: var(--field);
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 600;
-  cursor: pointer;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface-field);
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  font-weight: 650;
 }
 
-button.mini:hover:not(:disabled) {
-  color: var(--text);
-  border-color: var(--line-field);
+button.mini::after {
+  content: '';
+  position: absolute;
+  inset: -6px -3px;
+}
+
+/* In the mixer the next row starts 2px below the buttons; the target stops there. */
+.mixer-head button.mini::after {
+  inset: -2px -3px;
+}
+
+button.mini:hover {
+  color: var(--text-strong);
+  border-color: var(--line-hover);
+}
+
+button.mini:active {
+  transform: scale(var(--press-scale));
 }
 
 button.mini.on {
-  background: #4a3a26;
-  border-color: var(--amber-dim);
-  color: var(--amber);
+  background: var(--warn-soft);
+  border-color: var(--warn-line);
+  color: var(--warn);
 }
 
 button.mini.solo.on {
-  background: #2f3d2c;
-  border-color: var(--green-dim);
-  color: var(--green);
-}
-
-button.mini:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
 }
 
 .arr-lane {
   position: relative;
-  border-bottom: 1px solid var(--line-3);
-  background-image: linear-gradient(to right, var(--line-3) 1px, transparent 1px);
-  background-color: var(--editor-bg);
+  border-bottom: 1px solid var(--line-soft);
+  background-image: linear-gradient(to right, var(--line-soft) 1px, transparent 1px);
+  background-color: var(--surface-base);
 }
 
 .arr-lane.selected {
-  background-color: #151c1f;
+  background-color: var(--surface-panel);
 }
 
 .arr-clip {
@@ -306,11 +342,11 @@ button.mini:disabled {
   display: flex;
   flex-direction: column;
   padding: 2px 5px;
-  border: 1px solid #56704a;
-  border-radius: 5px;
-  background: #253122;
-  color: #d3eab8;
-  font-size: 10.5px;
+  border: 1px solid var(--data-green-edge);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--data-green-ink);
+  font-size: var(--text-2xs);
   overflow: hidden;
   cursor: grab;
   touch-action: none;
@@ -318,19 +354,28 @@ button.mini:disabled {
 }
 
 .arr-clip.drums {
-  border-color: var(--amber-dim);
-  background: #33291c;
-  color: #f2d3ac;
+  border-color: var(--data-amber-edge);
+  background: var(--data-amber-soft);
+  color: var(--data-amber-ink);
+}
+
+/* Clips are many and dragged: under the pointer only the edge brightens. */
+.arr-clip:hover {
+  border-color: var(--accent-dim);
+}
+
+.arr-clip.drums:hover {
+  border-color: var(--data-amber);
 }
 
 .arr-clip.selected {
-  border-color: var(--text);
-  box-shadow: 0 0 0 1px var(--text);
+  border-color: var(--text-strong);
+  box-shadow: 0 0 0 1px var(--text-strong);
 }
 
 .arr-clip.invalid {
-  border-color: #efb4a8;
-  background: #3a2422;
+  border-color: var(--danger);
+  background: var(--danger-soft);
   opacity: 0.85;
 }
 
@@ -347,20 +392,29 @@ button.mini:disabled {
   opacity: 0.7;
 }
 
+/* The row under the tracks spans the grid; its bar sticks to the left edge while the bars scroll, like the track heads. */
 .arr-add {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+}
+
+/* Above the playhead (z-index 2), like the track heads. */
+.arr-add-bar {
+  position: sticky;
+  left: 0;
+  z-index: 3;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--line-3);
+  padding: 0 12px;
 }
 
 .arr-hint {
-  display: flex;
-  align-items: center;
-  padding: 0 14px;
-  color: var(--faint);
-  font-size: 11.5px;
+  margin-left: 8px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  white-space: nowrap;
 }
 
 .arr-playhead {
@@ -371,23 +425,32 @@ button.mini:disabled {
   left: 0;
   z-index: 2;
   width: 1px;
-  background: var(--amber);
-  box-shadow: 0 0 6px rgb(232 178 112 / 55%);
+  background: var(--playhead);
   pointer-events: none;
 }
 
 /* --- note editors ------------------------------------------------------------------------------------------------- */
 
-.editor-panel {
-  display: flex;
-  flex-direction: column;
+/* Without a size of its own the panel would rest at studio's 105px minimum, five rows of piano roll. It opens at a
+   third of the window instead; a size dragged by hand (inline, with .has-panel-size) replaces this. */
+.music-editor .editor-panel:not(.has-panel-size) {
+  height: clamp(170px, 34vh, 380px);
 }
 
-.editor-panel > .note-editor {
+/* The note editor is the panel's second .panel-content, under its bar (ResizablePanel wraps both in one more). */
+.editor-panel .note-editor {
   position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
+}
+
+/* Stacked on a narrow screen the panel takes its content's height, and a canvas has none of its own. */
+@media (max-width: 650px) {
+  .editor-panel .note-editor:has(.canvas-view) {
+    flex: none;
+    height: 300px;
+  }
 }
 
 .note-editor-empty {
@@ -418,7 +481,8 @@ button.mini:disabled {
 }
 
 .canvas-scroll:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--green-dim);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .canvas-playhead {
@@ -428,11 +492,11 @@ button.mini:disabled {
   bottom: 0;
   left: 0;
   width: 1px;
-  background: var(--amber);
-  box-shadow: 0 0 6px rgb(232 178 112 / 55%);
+  background: var(--playhead);
   pointer-events: none;
 }
 
+/* The patterns of the track: tabs on the field colour; the open one is tinted like studio's selected filter tab. */
 .pattern-chips {
   display: flex;
   align-items: center;
@@ -443,48 +507,57 @@ button.mini:disabled {
   min-width: 28px;
   height: 24px;
   padding: 0 7px;
-  border: 1px solid var(--line-button);
-  border-radius: 5px;
-  background: var(--field);
-  color: var(--muted);
-  font-size: 11.5px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-field);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
   font-weight: 600;
-  cursor: pointer;
 }
 
 .pattern-chips > button[role="tab"]:hover {
-  color: var(--text);
+  border-color: var(--line-hover);
+  color: var(--text-strong);
+}
+
+.pattern-chips > button[role="tab"]:active {
+  transform: scale(var(--press-scale));
 }
 
 .pattern-chips > button.selected {
-  background: #2f3d2c;
-  border-color: #56704a;
-  color: #d3eab8;
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.pattern-chips > button.selected:hover {
+  background: var(--accent-soft-hover);
 }
 
 .panel-field {
   display: flex;
   align-items: center;
   gap: 5px;
-  color: var(--label);
-  font-size: 11px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 
 .panel-field input[type="number"] {
   width: 52px;
-  height: 25px;
+  height: var(--control-h-sm);
   padding: 0 4px;
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 
+/* studio's segmented buttons are 26px tall; in the note-editor bar the whole control is 26px, like the selects. */
 .panel-bar .segmented > button {
-  min-height: 22px;
-  padding: 2px 8px;
-  font-size: 11px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-height: 22px;
+  padding: 2px 8px;
+  font-size: var(--text-xs);
 }
 
 /* --- transport ---------------------------------------------------------------------------------------------------- */
@@ -493,35 +566,43 @@ button.mini:disabled {
   display: flex;
   align-items: center;
   gap: 4px;
-  color: var(--label);
-  font-size: 10.5px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
 }
 
 .transport-bpm input {
   width: 58px;
-  height: 26px;
+  height: var(--control-h-sm);
   padding: 0 5px;
-  font-variant-numeric: tabular-nums;
 }
 
+/* The time signature ends the transport: apart from "BPM", and clear of the group's edge. */
 .transport-meter {
-  color: var(--muted);
-  font-size: 11px;
+  padding: 0 8px 0 6px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
 
 /* --- inspector ---------------------------------------------------------------------------------------------------- */
 
-.drum-lane > summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
+/* A drum lane: its name, then the audition button at the far end. */
 .drum-lane > summary .icon-button {
   width: 24px;
   height: 22px;
+  margin-left: auto;
+}
+
+/* The lane's patch editor sits inside the lane's group, so its own groups and rows drop the side padding. */
+.drum-lane .param-group,
+.drum-lane .patch-editor > .param-row {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.drum-lane .param-group:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 
 .loop-row .loop-value {
@@ -529,20 +610,31 @@ button.mini:disabled {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--value);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 
+/* `muted` is also studio's small-label class: keep the row's size and spacing, only dim the text. */
 .loop-row .loop-value.muted {
-  color: var(--muted);
+  color: var(--text-muted);
+  font-size: inherit;
+  letter-spacing: normal;
 }
 
 .mixer-track {
   padding: 6px 0 8px;
-  border-bottom: 1px solid var(--line-3);
+  border-bottom: 1px solid var(--line-soft);
 }
 
 .mixer-track:last-of-type {
   border-bottom: 0;
+}
+
+/* `muted` is also studio's small-label class; a muted track only dims its rows. */
+.mixer-track.muted {
+  color: inherit;
+  font-size: inherit;
+  letter-spacing: normal;
 }
 
 .mixer-track.muted .param-row {
@@ -554,8 +646,8 @@ button.mini:disabled {
   align-items: center;
   gap: 6px;
   margin-bottom: 2px;
-  color: var(--text-body);
-  font-size: 12px;
+  color: var(--text);
+  font-size: var(--text-sm);
 }
 
 .mixer-head > span {
@@ -567,7 +659,7 @@ button.mini:disabled {
 }
 
 .mixer-head svg {
-  color: var(--icon);
+  color: var(--text-faint);
 }
 
 .output-meter {
@@ -588,17 +680,16 @@ button.mini:disabled {
   margin: 4px 0;
 }
 
+/* Chord symbols are notation, so monospace. */
 .compact-details .chords-row textarea {
   width: 100%;
   min-width: 0;
   min-height: 44px;
   margin: 0;
   padding: 4px 6px;
-  border: 1px solid var(--line-field);
-  border-radius: 5px;
-  background: var(--field);
-  color: var(--value);
-  font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font: var(--text-xs)/1.5 var(--font-mono);
   resize: vertical;
 }
 
@@ -612,7 +703,7 @@ button.mini:disabled {
 .insert-block.on + .insert-block {
   margin-top: 6px;
   padding-top: 6px;
-  border-top: 1px solid var(--line-3);
+  border-top: 1px solid var(--line-soft);
 }
 
 .automation-lane {
@@ -620,7 +711,7 @@ button.mini:disabled {
   flex-direction: column;
   gap: 3px;
   padding: 6px 0;
-  border-bottom: 1px solid var(--line-3);
+  border-bottom: 1px solid var(--line-soft);
 }
 
 .automation-head {
@@ -633,8 +724,8 @@ button.mini:disabled {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: var(--text-body);
-  font-size: 11.5px;
+  color: var(--text);
+  font-size: var(--text-sm);
   font-weight: 550;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -643,7 +734,7 @@ button.mini:disabled {
 .automation-head select {
   height: 24px;
   padding: 0 4px;
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 
 .automation-head .icon-button {
@@ -656,15 +747,14 @@ button.mini:disabled {
   height: 13px;
 }
 
+/* Automation points as bar:value pairs are data, so monospace. */
 .automation-lane input[type="text"] {
   width: 100%;
-  height: 26px;
+  height: var(--control-h-sm);
   padding: 0 6px;
-  border: 1px solid var(--line-field);
-  border-radius: 5px;
-  background: var(--field);
-  color: var(--value);
-  font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font: var(--text-xs) var(--font-mono);
 }
 
 .automation-lane input[type="text"].invalid {
@@ -672,8 +762,8 @@ button.mini:disabled {
 }
 
 .automation-hint {
-  color: var(--faint);
-  font-size: 10.5px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
   line-height: 1.4;
 }
 
@@ -681,45 +771,45 @@ button.mini:disabled {
   color: var(--danger);
 }
 
-/* Note editor bar: patterns that follow the chord track, and their reference chord. */
+/* Note editor bar: patterns that follow the chord track carry the family's small square, and their reference chord. */
 .pattern-chips > button.follows::after {
   content: '';
   display: inline-block;
   width: 4px;
   height: 4px;
   margin: 0 0 2px 4px;
-  border-radius: 50%;
-  background: var(--green-dim);
+  border-radius: 1px;
+  background: var(--accent-dim);
   vertical-align: middle;
 }
 
 .panel-field input.chord-ref {
   width: 52px;
-  height: 25px;
+  height: var(--control-h-sm);
   padding: 0 5px;
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 
 /* The critic's findings in the inspector. */
-.compact-details.critic > summary {
-  justify-content: flex-start;
-}
-
 .critic-count {
   margin-left: auto;
   min-width: 18px;
   padding: 0 5px;
-  border-radius: 9px;
-  background: #4a3a26;
-  color: var(--amber);
-  font-size: 10.5px;
+  border-radius: var(--radius-xs);
+  background: var(--warn-soft);
+  box-shadow: inset 0 0 0 1px var(--warn-line);
+  color: var(--warn);
+  font-size: var(--text-2xs);
+  font-weight: 650;
   line-height: 16px;
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .critic-count.clean {
-  background: #2f3d2c;
-  color: var(--green);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+  color: var(--accent);
 }
 
 .critic-bar {
@@ -727,8 +817,8 @@ button.mini:disabled {
   align-items: center;
   gap: 6px;
   margin: 4px 0 2px;
-  color: var(--faint);
-  font-size: 10.5px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
   line-height: 1.4;
 }
 
@@ -748,7 +838,7 @@ button.mini:disabled {
 }
 
 .issue-list.critic-list {
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 
 .critic-list.stale {
@@ -762,7 +852,8 @@ button.mini:disabled {
 .critic-list button {
   display: block;
   width: 100%;
-  padding: 6px 9px;
+  padding: 7px 10px;
+  border-radius: inherit;
   color: inherit;
   font: inherit;
   line-height: 1.45;
@@ -770,12 +861,12 @@ button.mini:disabled {
 }
 
 .critic-list button:hover {
-  color: var(--text);
+  color: var(--text-strong);
 }
 
 .critic-list small {
   display: block;
   margin-top: 2px;
-  color: var(--faint);
-  font-size: 10.5px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
 }

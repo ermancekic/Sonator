@@ -921,7 +921,7 @@ export default function App() {
         {/* Editors show a chip here through a portal, e.g. to enable audio after the first click. */}
         <div className="top-slot" id="top-slot"/>
         <button
-          className={`connection mcp-trigger${mcpRunning ? '' : ' offline'}`}
+          className={`connection mcp-trigger${mcpRunning ? '' : ' offline'}${mcpRunning && mcpStatus?.activeRequests ? ' busy' : ''}`}
           onClick={() => showDialog('mcp')}
           aria-haspopup="dialog"
           aria-expanded={dialog === 'mcp'}

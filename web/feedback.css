@@ -1,20 +1,23 @@
-/* Listening notes in the inspector. Colours come from styles.css. */
+/* Listening notes in the inspector. Theme colours are studio tokens. */
 
 .inspector-tabs > .notes-tab {
   margin-left: auto;
   padding: 0 4px;
 }
 
+/* Open notes on the tab: a count badge, warn-tinted because they wait for an agent. */
 .notes-count {
   min-width: 17px;
-  padding: 1px 5px;
-  border-radius: 9px;
-  background: #4a3a26;
-  color: var(--amber);
-  font-size: 10.5px;
-  font-weight: 600;
-  line-height: 14px;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  background: var(--warn-soft);
+  box-shadow: inset 0 0 0 1px var(--warn-line);
+  color: var(--warn);
+  font-size: var(--text-2xs);
+  font-weight: 650;
+  line-height: 16px;
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .feedback-panel {
@@ -33,8 +36,7 @@
   width: 100%;
   min-height: 58px;
   resize: vertical;
-  font: inherit;
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.45;
 }
 
@@ -50,25 +52,24 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  color: var(--label);
-  font-size: 11px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 
 .feedback-position input {
   width: 54px;
-  height: 26px;
+  height: var(--control-h-sm);
   padding: 0 4px;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
 }
 
 .feedback-where-row select {
   flex: 1;
   min-width: 0;
-  height: 26px;
+  height: var(--control-h-sm);
   padding: 0 4px;
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 
 .feedback-where-row .icon-button,
@@ -85,7 +86,7 @@
 
 .feedback-form .form-error {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 
 .feedback-list {
@@ -97,56 +98,59 @@
   list-style: none;
 }
 
+/* One note: a raised card; its status is the badge in the meta line, not a bar down its side. */
 .feedback-item {
-  padding: 7px 9px;
-  border-left: 2px solid var(--amber);
-  border-radius: 0 6px 6px 0;
-  background: rgb(232 178 112 / 6%);
-  font-size: 12px;
+  padding: 8px 10px 6px;
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--ring);
+  font-size: var(--text-sm);
 }
 
 .feedback-item.resolved {
-  border-left-color: var(--green-dim);
-  background: rgb(194 231 155 / 4%);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 
 .feedback-meta {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--muted-2);
-  font-size: 10.5px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
 }
 
 .feedback-meta svg {
   flex-shrink: 0;
-  color: var(--value);
+  color: var(--text-muted);
 }
 
 .feedback-where {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: var(--value);
+  color: var(--text);
   white-space: nowrap;
   text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 
 .feedback-status {
   padding: 0 5px;
-  border-radius: 3px;
-  font-size: 10px;
-  line-height: 15px;
+  border-radius: var(--radius-xs);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  line-height: 16px;
 }
 
 .feedback-status.open {
-  background: #4a3a26;
-  color: var(--amber);
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 
 .feedback-status.resolved {
-  background: #2f3d2c;
-  color: var(--green);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .feedback-meta time {
@@ -156,21 +160,23 @@
 
 .feedback-text {
   margin: 5px 0 0;
-  color: var(--text-body);
+  color: var(--text);
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 .feedback-item.resolved .feedback-text {
-  color: var(--muted);
+  color: var(--text-muted);
 }
 
+/* What the agent changed: a quiet well under the note, led by its label. */
 .feedback-resolution {
-  margin: 5px 0 0;
-  padding-left: 7px;
-  border-left: 2px solid var(--line-group);
-  color: var(--muted);
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-field);
+  color: var(--text-muted);
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -178,7 +184,7 @@
 
 .feedback-resolution b {
   margin-right: 4px;
-  color: var(--green-dim);
+  color: var(--accent-dim);
   font-weight: 600;
 }
 
@@ -188,8 +194,8 @@
   gap: 10px;
   margin-top: 4px;
   min-height: 22px;
-  color: var(--muted);
-  font-size: 11px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
 }
 
 .feedback-actions .link-button {
@@ -202,16 +208,12 @@
   width: 22px;
   height: 22px;
   margin-left: auto;
-  color: var(--faint);
+  color: var(--text-faint);
 }
 
 .feedback-actions .icon-button svg {
   width: 13px;
   height: 13px;
-}
-
-.compact-details.feedback-resolved > summary {
-  justify-content: flex-start;
 }
 
 .feedback-resolved .feedback-list {

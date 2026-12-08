@@ -1,15 +1,17 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { DrumLane, Note, Pattern } from '../src/types';
+import { CANVAS_FONT, DATA, THEME } from './canvas-theme';
 import { useT } from './i18n';
 import { applyEdit, cellNotes, cycleAccent, isEmptyEdit, paintCells, snapDown, type DrumCell, type NoteEdit } from './pianoroll-helpers';
 import { useCanvasView, usePlayhead } from './use-playhead';
 
 const LABELS_WIDTH = 104;
 const ROW = 24;
+// Lanes alternate between the base and the sunken surface; the lane names sit on the panel like the track heads.
 const COLORS = {
-  bg: '#12171a', row: '#161c1f', rowAlt: '#14191c', bar: '#46545b', beat: '#2d363b', step: '#1f272b', outside: 'rgba(8, 11, 13, 0.62)',
-  cell: '#1c2327', cellBeat: '#20292d', hit: '#e8b270', accent: '#fbe2bd', ghost: 'rgba(232, 178, 112, 0.45)',
-  label: '#c4cdd1', labelBg: '#171d20', line: '#2a3034',
+  bg: THEME.surfaceSunken, row: THEME.surfaceBase, rowAlt: THEME.surfaceSunken, bar: THEME.lineHover, beat: THEME.line, outside: DATA.outside,
+  cell: THEME.surfaceRaised, cellBeat: THEME.surfaceHover, hit: DATA.drums, accent: DATA.drumsAccent, ghost: DATA.drumsGhost,
+  label: THEME.text, labelBg: THEME.surfacePanel, line: THEME.line,
 };
 
 export interface DrumGridProps {
@@ -78,7 +80,7 @@ export function DrumGrid(props: DrumGridProps) {
     // Lane names stay put while the steps scroll sideways.
     context.fillStyle = COLORS.labelBg;
     context.fillRect(0, 0, LABELS_WIDTH, height);
-    context.font = '11px "DM Sans", system-ui, sans-serif';
+    context.font = `11px ${CANVAS_FONT}`;
     context.textBaseline = 'middle';
     lanes.forEach((lane, row) => {
       const y = row * ROW - scrollTop;
