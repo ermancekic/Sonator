@@ -6,9 +6,12 @@ import { powerToDb } from './dsp/math.js';
 export interface Canvas { width: number; height: number; data: Uint8ClampedArray }
 export type Color = readonly [number, number, number];
 
+// The studio tokens of web/studio.css (surface-sunken, surface-panel, line, line-strong, text, text-muted, text-faint,
+// accent, warn, danger), so the picture an agent reads looks like the editor that shows it. Cyan is a data colour, the
+// third track colour, and stays clear of the spectrogram's magma.
 export const COLORS = {
-  background: [17, 21, 24], panel: [22, 27, 30], grid: [42, 48, 52], gridStrong: [62, 70, 76], text: [214, 220, 223], muted: [138, 150, 157],
-  green: [194, 231, 155], amber: [232, 178, 112], cyan: [120, 220, 232], ghost: [110, 118, 124], red: [239, 180, 168],
+  background: [14, 20, 22], panel: [22, 27, 30], grid: [40, 47, 51], gridStrong: [54, 64, 69], text: [211, 218, 222], muted: [156, 172, 181],
+  green: [194, 231, 155], amber: [232, 178, 112], cyan: [120, 220, 232], ghost: [132, 151, 159], red: [240, 164, 153],
 } as const satisfies Record<string, Color>;
 
 export function createCanvas(width: number, height: number, color: Color = COLORS.background): Canvas {
@@ -118,14 +121,23 @@ export function niceStep(span: number, target: number): number {
 }
 const timeLabel = (seconds: number, step: number) => step < 1 ? `${Math.round(seconds * 1000)}MS` : `${Math.round(seconds * 100) / 100}S`;
 
-function timeAxis(canvas: Canvas, x: number, y: number, width: number, height: number, duration: number, labels: boolean) {
+function timeAxis(canvas: Canvas, x: number, y: number, width: number, height: number, duration: number, labels: boolean, scale = 1) {
   const step = niceStep(duration, 10);
+  let free = -Infinity; // first column after the previous label
   for (let t = 0; t <= duration + 1e-9; t += step) {
     const px = x + Math.round(t / duration * (width - 1));
     fillRect(canvas, px, y, 1, height, COLORS.grid, 0.8);
-    if (labels) drawText(canvas, Math.min(px + 2, x + width - textWidth(timeLabel(t, step))), y + height + 4, timeLabel(t, step), COLORS.muted);
+    if (!labels) continue;
+    // The last label is pushed left to stay inside the plot; one that would touch its neighbour is left out.
+    const label = timeLabel(t, step), left = Math.min(px + 2, x + width - textWidth(label, scale));
+    if (left < free) continue;
+    drawText(canvas, left, y + height + 4, label, COLORS.muted, scale);
+    free = left + textWidth(label, scale) + 6 * scale;
   }
 }
+
+/** Axis numbers of the sound plot are drawn at twice the size: they stay legible where the editor scales the picture down. */
+const AXIS_SCALE = 2;
 
 const MAGMA: Color[] = [[0, 0, 4], [59, 15, 112], [182, 54, 121], [251, 136, 97], [252, 253, 191]];
 function heat(value: number): Color {
@@ -166,9 +178,9 @@ export function plotSound(input: SoundPlot): Canvas {
     const y = Math.round(middle - level * half);
     fillRect(canvas, plotX, y, plotW, 1, level === 0 ? COLORS.gridStrong : COLORS.grid);
     const label = level === 0 ? '0' : level > 0 ? `+${level}` : `${level}`;
-    drawText(canvas, plotX - 8 - textWidth(label), y - 3, label, COLORS.muted);
+    drawText(canvas, plotX - 6 - textWidth(label, AXIS_SCALE), y - 7, label, COLORS.muted, AXIS_SCALE);
   }
-  timeAxis(canvas, plotX, waveY, plotW, waveH, duration, true);
+  timeAxis(canvas, plotX, waveY, plotW, waveH, duration, true, AXIS_SCALE);
   const clampY = (v: number) => Math.round(middle - Math.min(1, Math.max(-1, v)) * half);
   if (input.ghost) {
     // Same time scale as the current sound, so a longer or shorter previous version shows as such.
@@ -219,9 +231,9 @@ export function plotSound(input: SoundPlot): Canvas {
     const strong = hz === 100 || hz === 1000 || hz === 10000;
     for (let px = plotX; px < plotX + plotW; px += strong ? 2 : 6) setPixel(canvas, px, y, COLORS.text, strong ? 0.35 : 0.2);
     const label = hz >= 1000 ? `${hz / 1000}K` : `${hz}`;
-    drawText(canvas, plotX - 8 - textWidth(label), y - 3, label, COLORS.muted);
+    drawText(canvas, plotX - 6 - textWidth(label, AXIS_SCALE), y - 7, label, COLORS.muted, AXIS_SCALE);
   }
-  timeAxis(canvas, plotX, specY + specH, plotW, 0, duration, true);
+  timeAxis(canvas, plotX, specY + specH, plotW, 0, duration, true, AXIS_SCALE);
   drawText(canvas, plotX + 4, specY + 4, `SPECTROGRAM (HZ, LOG) ${DB_FLOOR} DB = BLACK, 0 DB = YELLOW`, COLORS.text);
 
   if (input.contourHz?.length) {
