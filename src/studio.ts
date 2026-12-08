@@ -1,13 +1,15 @@
-// Node-only. Renders revisions to audio, analyses them, draws inspection images and builds export files.
-// REST routes and MCP tools both go through here, so a download and an agent export are the same bytes.
+// Node-only. Renders revisions to audio, analyses them, draws inspection images, builds export files and commits the
+// level actions. REST routes and MCP tools both go through here, so a download and an agent export are the same bytes,
+// and the editor's level buttons and the agent's level tools make the same revision.
 import { createHash } from 'node:crypto';
 import { analyzeAudio, stemStats } from './dsp/analyze.js';
 import { round } from './dsp/math.js';
 import { audibility, bandMatrix, sharpness, type BandMatrix } from './dsp/perceptual.js';
 import { createRenderer, createSongRenderer, SFX_MAX_SECONDS, songBarSeconds } from './dsp/render.js';
-import { createDocument, fullScope, mutatePatchDocument } from './engine.js';
+import { applyOperations, createDocument, fullScope, mutatePatchDocument } from './engine.js';
 import { encodePng } from './images.js';
 import { encodeMidi } from './midi.js';
+import { mixPresetBalance, mixPresetOperations } from './mix-presets.js';
 import { diffMusic, flattenTrack, ticksPerBar } from './music.js';
 import { hasPitch } from './patch.js';
 import { plotOverview, plotScore, plotSound, plotThumbnail } from './plots.js';
@@ -22,10 +24,22 @@ import { encodeOgg } from './encode.js';
 import { beatTempo, godotScript, type AdaptiveEntry, type AdaptiveManifest } from './adaptive.js';
 import { listen as askListener, listenerConfig } from './listener.js';
 import type {
-  AnalysisReport, Asset, AudioDocument, Feedback, Issue, MusicDocument, Operation, Project, Renderer, Revision, SampleData, SfxCategory, SfxDocument, TrackRole,
+  AnalysisReport, ApplyRequest, ApplyResult, Asset, AudioDocument, Feedback, Issue, MusicDocument, Operation, Project, Renderer, Revision, SampleData,
+  SfxCategory, SfxDocument, TrackRole,
 } from './types.js';
 
 export interface Rendered { left: Float32Array; right: Float32Array; sampleRate: number; report: AnalysisReport; flagged: number[] }
+/** What every committed edit carries besides its operations; without an actor the store records a human. */
+export type EditEnvelope = Pick<ApplyRequest, 'expectedRevision' | 'requestId' | 'runId' | 'actor'>;
+/** The master gain a level action found, with the loudness before and after it: LUFS for songs, peak dBFS for sound effects. */
+export interface GainLevel { gain: number; before: number | null; after: number | null; target: number; unit: 'LUFS' | 'dBFS'; limiterReductionDb: number }
+/** A track's own level, the level its role asks for and the volume change that gets it there. */
+export interface TrackLevel { id: string; role: string; rmsDb: number; targetDb: number; change: number }
+/**
+ * What a level action did. applied is the revision it committed, or null when the levels already sat right on the
+ * expected head; revisionId is then that head. level comes with normalizing, tracks and reference with balancing.
+ */
+export interface LevelOutcome { applied: ApplyResult | null; revisionId: string; level?: GainLevel; tracks?: TrackLevel[]; reference?: string }
 /** Length and loop points of an exported audio file, so a caller need not parse headers to check them. */
 export interface ExportAudioInfo { seconds: number; frames: number; sampleRate: number; loop?: { startSample: number; lengthSamples: number; startSeconds: number; endSeconds: number } }
 export interface ExportFile { name: string; mime: string; bytes: Buffer; format: string; audio?: ExportAudioInfo }
@@ -371,19 +385,89 @@ export class Studio {
     return encodePng(plotThumbnail(left, right));
   }
 
-  // --- levels ----------------------------------------------------------------------------------------------------------
+  // --- level actions ---------------------------------------------------------------------------------------------------
+  // Each measures the render, works out the operations and commits them as one revision with the mix permission. The MCP
+  // tools and the editor's buttons share them.
 
   /**
-   * The master gain that brings a revision to a loudness target: LUFS for songs, peak dBFS for sound effects (default:
-   * the project's target). Measures, corrects and measures again, since the limiter does not respond linearly.
+   * Brings an asset to its loudness target: songs to LUFS, sound effects to a peak in dBFS (default: the project's
+   * target). No revision when the master gain is already right on the expected head.
    */
-  async normalizeGain(assetId: string, target?: number): Promise<{ gain: number; before: number | null; after: number | null; target: number; unit: 'LUFS' | 'dBFS'; limiterReductionDb: number }> {
+  async normalize(assetId: string, edit: EditEnvelope, options: { target?: number } = {}): Promise<LevelOutcome & { level: GainLevel }> {
     const { asset, revision } = this.store.getAsset(assetId);
-    return this.gainFor(asset.projectId, revision.document, target, (await this.render(assetId)).report);
+    const level = await this.gainFor(asset.projectId, revision.document, options.target, (await this.render(assetId)).report);
+    const operations: Operation[] = [{ op: 'set_master', gain: level.gain }];
+    return { ...this.settle(assetId, edit, operations, `Normalized to ${level.target} ${level.unit}`, head => head.document.master.gain === level.gain), level };
   }
 
-  /** gainFor works on any document, stored or not; measured is its analysis when already at hand. */
-  async gainFor(projectId: string, document: AudioDocument, target?: number, measured?: AnalysisReport) {
+  /**
+   * Sets the track volumes of a song by role (see ROLE_BALANCE; targets overrides single tracks against the reference),
+   * then, unless normalize is false, brings the song to its loudness target. No revision when nothing changes on the
+   * expected head.
+   */
+  async balance(assetId: string, edit: EditEnvelope, options: { targets?: Record<string, number>; reference?: string; normalize?: boolean; target?: number } = {}): Promise<LevelOutcome & { tracks: TrackLevel[]; reference: string }> {
+    const balance = await this.balanceTracks(assetId, options.targets, options.reference);
+    const operations = [...balance.operations];
+    let level: GainLevel | undefined;
+    if (options.normalize !== false) {
+      const { asset, revision } = this.store.getAsset(assetId);
+      const candidate = operations.length ? applyOperations(revision.document, operations, { allowMixChanges: true }).document : revision.document;
+      level = await this.gainFor(asset.projectId, candidate, options.target);
+      if (level.gain !== candidate.master.gain) operations.push({ op: 'set_master', gain: level.gain });
+    }
+    return { ...this.settle(assetId, edit, operations, 'Mix balanced', () => !operations.length), ...(level ? { level } : {}), tracks: balance.tracks, reference: balance.reference };
+  }
+
+  /**
+   * Gives a song the mix of a style: sends, inserts and master effects by role, then, unless switched off, the balance
+   * the preset asks for and the loudness target. A preset always makes a revision.
+   */
+  async applyMixPreset(assetId: string, edit: EditEnvelope, options: { preset: string; balance?: boolean; normalize?: boolean }): Promise<LevelOutcome & { applied: ApplyResult }> {
+    const { asset, revision } = this.store.getAsset(assetId);
+    if (revision.document.kind !== 'music') throw new AppError('WRONG_KIND', 'Mix presets are for songs.');
+    const roles = this.roles(revision.document);
+    let operations = mixPresetOperations(revision.document, options.preset, roles);
+    let candidate = applyOperations(revision.document, operations, { allowMixChanges: true }).document as MusicDocument;
+    if (options.balance !== false) {
+      const { reference, targets } = mixPresetBalance(candidate, options.preset, roles);
+      const balance = await this.balanceTracks(assetId, targets, reference, candidate);
+      operations = [...operations, ...balance.operations];
+      if (balance.operations.length) candidate = applyOperations(candidate, balance.operations, { allowMixChanges: true }).document as MusicDocument;
+    }
+    let level: GainLevel | undefined;
+    if (options.normalize !== false) {
+      level = await this.gainFor(asset.projectId, candidate);
+      if (level.gain !== candidate.master.gain) operations.push({ op: 'set_master', gain: level.gain });
+    }
+    // The preset sets the master and the sends and inserts of every track it knows a role for, so the batch is never empty.
+    const applied = this.commit(assetId, edit, operations, `Mix preset ${options.preset}`);
+    return { applied, revisionId: applied.revision.id, ...(level ? { level } : {}) };
+  }
+
+  /**
+   * Commits a level action's operations as one revision. When they change nothing on the expected head, no revision is
+   * made. On a stale head an empty batch is a conflict; a non-empty one goes to the store, which replays an identical
+   * retry or reports the conflict.
+   */
+  private settle(assetId: string, edit: EditEnvelope, operations: Operation[], label: string, unchanged: (head: Revision) => boolean): { applied: ApplyResult | null; revisionId: string } {
+    const head = this.store.getAsset(assetId).revision;
+    if (unchanged(head) && head.id === edit.expectedRevision) return { applied: null, revisionId: head.id };
+    if (!operations.length) throw new AppError('REVISION_CONFLICT', 'The asset has changed in the meantime. Reload the current revision.', 409);
+    const applied = this.commit(assetId, edit, operations, label);
+    return { applied, revisionId: applied.revision.id };
+  }
+
+  private commit(assetId: string, edit: EditEnvelope, operations: Operation[], label: string): ApplyResult {
+    return this.store.apply(assetId, {
+      expectedRevision: edit.expectedRevision, requestId: edit.requestId, runId: edit.runId, actor: edit.actor, label, editScope: { allowMixChanges: true }, operations,
+    });
+  }
+
+  /**
+   * The master gain that brings a document, stored or not, to a loudness target (default: the project's). Measures,
+   * corrects and measures again, since the limiter does not respond linearly; measured is its analysis when at hand.
+   */
+  private async gainFor(projectId: string, document: AudioDocument, target?: number, measured?: AnalysisReport): Promise<GainLevel> {
     const project = this.store.getProject(projectId);
     const music = document.kind === 'music';
     const goal = target ?? (music ? project.profile.loudness.musicLufs : project.profile.loudness.sfxPeakDb);
@@ -406,12 +490,8 @@ export class Studio {
     return { gain: Math.round(gain * 10) / 10, before: round(before, 1), after: round(level, 1), target: goal, unit: (music ? 'LUFS' : 'dBFS') as 'LUFS' | 'dBFS', limiterReductionDb: round(last.level.limiterReductionDb, 1) };
   }
 
-  /**
-   * Track volumes that balance a song by role: lead, bass and drums close together, accompaniment below (see
-   * ROLE_BALANCE), measured on each track's own render. targets overrides the offset of a track against the reference.
-   */
   /** The roles of a song's audible tracks: from its plan, else guessed. */
-  roles(document: MusicDocument) {
+  private roles(document: MusicDocument) {
     const timelines = new Map(document.tracks.filter(track => !track.muted).map(track => [track.id, flattenTrack(document, track)]));
     return trackRoles(document, timelines, track => track.kind === 'synth' && hasPitch(track.patch));
   }
@@ -433,7 +513,12 @@ export class Studio {
     return levels;
   }
 
-  async balanceTracks(assetId: string, targets: Record<string, number> = {}, reference?: string, candidate?: MusicDocument): Promise<{ operations: Operation[]; tracks: { id: string; role: string; rmsDb: number; targetDb: number; change: number }[]; reference: string }> {
+  /**
+   * Track volumes that balance a song by role: lead, bass and drums close together, accompaniment below (see
+   * ROLE_BALANCE), measured on each track's own render of the head, or of candidate when given. targets overrides the
+   * offset of a track against the reference.
+   */
+  private async balanceTracks(assetId: string, targets: Record<string, number> = {}, reference?: string, candidate?: MusicDocument): Promise<{ operations: Operation[]; tracks: TrackLevel[]; reference: string }> {
     const { asset, revision, report } = await this.render(assetId);
     const document = candidate ?? revision.document;
     if (document.kind !== 'music' || !report.music) throw new AppError('WRONG_KIND', 'balance_mix balances songs; for a sound effect use set_master or normalize_loudness.');
@@ -445,7 +530,7 @@ export class Studio {
     if (!ref || !levels.has(ref)) throw new AppError('NOTHING_TO_BALANCE', 'No audible track to balance against.');
     const base = levels.get(ref)! - (targets[ref] ?? ROLE_BALANCE[roles.get(ref) ?? 'melody']);
     const operations: Operation[] = [];
-    const rows: { id: string; role: string; rmsDb: number; targetDb: number; change: number }[] = [];
+    const rows: TrackLevel[] = [];
     for (const track of document.tracks) {
       const level = levels.get(track.id);
       if (level === undefined) continue;

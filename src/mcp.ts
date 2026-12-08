@@ -3,11 +3,11 @@ import { z } from 'zod';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { extname, isAbsolute, join, resolve } from 'node:path';
 import * as schema from './contracts.js';
-import { applyOperations, LIMITS, morphDocuments } from './engine.js';
+import { LIMITS, morphDocuments } from './engine.js';
 import { findIdioms, IDIOMS, type Idiom } from './idioms.js';
 import { parseMidi } from './midi.js';
 import { songFromMidi } from './midi-import.js';
-import { MIX_PRESET_NAMES, MIX_PRESETS, mixPresetBalance, mixPresetOperations } from './mix-presets.js';
+import { MIX_PRESET_NAMES, MIX_PRESETS } from './mix-presets.js';
 import { progressionOf, sequenceOf, ticksPerBar } from './music.js';
 import { formatDrums, formatLines } from './notation.js';
 import { keySpelling } from './theory.js';
@@ -15,9 +15,9 @@ import { PATCH_PARAMS, paramLegend, patchDelta } from './patch.js';
 import { DRUM_KITS, INSTRUMENTS, PROFILE_PRESETS, SFX_CATEGORIES } from './presets.js';
 import { toMono } from './samples.js';
 import { AppError, Store } from './store.js';
-import { EXPORT_FORMATS, ROLE_BALANCE, SCORE_BARS, safeName, type Studio } from './studio.js';
+import { EXPORT_FORMATS, ROLE_BALANCE, SCORE_BARS, safeName, type LevelOutcome, type Studio } from './studio.js';
 import { decodeWav } from './wav.js';
-import type { ApplyResult, AssetDetail, AudioDocument, Feedback, MusicDocument, Operation, Revision, SoundRun } from './types.js';
+import type { ApplyResult, AssetDetail, AudioDocument, Feedback, Revision, SoundRun } from './types.js';
 
 export const WORKFLOW = readFileSync(new URL('../skills/sound-artist/SKILL.md', import.meta.url), 'utf8');
 const guideText = readFileSync(new URL('../skills/sound-artist/references/sound-guide.md', import.meta.url), 'utf8');
@@ -64,10 +64,13 @@ export function revisionSummary(revision: Revision, full = false) {
 }
 const detailSummary = (detail: AssetDetail, full = false) => ({ asset: detail.asset, revision: revisionSummary(detail.revision, full) });
 // Agents mostly need the new revision for the next expectedRevision; the full context stays available via response=full or get_asset.
-export const compactApplyResult = ({ asset, revision, diff }: ApplyResult) => ({
+const compactApplyResult = ({ asset, revision, diff }: ApplyResult) => ({
   assetId: asset.id, revisionId: revision.id, parentId: revision.parentId, label: revision.label, info: asset.info, diff,
   validation: { valid: revision.validation.valid, issues: revision.validation.issues },
 });
+/** A level action's reply, for tools and REST routes alike: the compact result of its revision, or changed false and the head. */
+export const levelReply = (outcome: LevelOutcome, extra: Record<string, unknown>) =>
+  outcome.applied ? { ...compactApplyResult(outcome.applied), ...extra } : { changed: false, revisionId: outcome.revisionId, ...extra };
 // Run lists stay small: details and reviews come from get_run.
 const runSummary = (run: SoundRun) => ({
   id: run.id, projectId: run.projectId, assetId: run.assetId, status: run.status,
@@ -115,9 +118,6 @@ export function createMcpServer(store: Store, studio: Studio, exportDir: string,
       catch (error) { return errorResult(error); }
     });
   }
-  /** Applies operations as one revision for a tool that computed them. */
-  const commit = (assetId: string, input: { expectedRevision: string; requestId: string; runId?: string }, operations: Operation[], label: string, editScope = { allowMixChanges: true }) =>
-    compactApplyResult(store.apply(assetId, { expectedRevision: input.expectedRevision, requestId: input.requestId, runId: input.runId, label, actor: 'agent', editScope, operations }));
   /** Bytes from an absolute path or base64 data, checked against size and file type. */
   const fileBytes = (input: { path?: string; data?: string }, extensions: string[], maxBytes: number) => {
     if ((input.path === undefined) === (input.data === undefined)) throw new AppError('INVALID_INPUT', 'Give either path (an absolute file path) or data (base64).');
@@ -278,49 +278,21 @@ export function createMcpServer(store: Store, studio: Studio, exportDir: string,
     const { report } = await studio.render(input.assetId, revision.id);
     return { revisionId: revision.id, structure: revision.validation, audio: { valid: report.valid, issues: report.issues, level: report.level, silence: report.silence, durationSec: report.durationSec } };
   }, true);
-  tool('normalize_loudness', 'Bring an asset to its loudness target in one step instead of guessing master gains: songs to LUFS (default: the project\'s musicLufs), sound effects to a peak in dBFS (default: the project\'s sfxPeakDb). Measures the render, sets set_master gain, measures again until it lands within 0.2 dB, and commits one revision (none, with changed false, when the gain is already right). Inspect afterwards.', assetIdInput.extend({ ...editInput, target: z.number().min(-40).max(0).optional() }), async input => {
-    const result = await studio.normalizeGain(input.assetId, input.target);
-    // Already on target: no revision that changes nothing.
-    const head = store.getAsset(input.assetId).revision;
-    if (head.id === input.expectedRevision && head.document.master.gain === result.gain) return { changed: false, revisionId: head.id, level: result };
-    return { ...commit(input.assetId, input, [{ op: 'set_master', gain: result.gain }], `Normalized to ${result.target} ${result.unit}`), level: result };
+  tool('normalize_loudness', 'Bring an asset to its loudness target in one step instead of guessing master gains: songs to LUFS (default: the project\'s musicLufs), sound effects to a peak in dBFS (default: the project\'s sfxPeakDb). Measures the render, sets set_master gain, measures again until it lands within 0.2 dB, and commits one revision (none, with changed false, when the gain is already right). Inspect afterwards.', assetIdInput.extend({ ...editInput, target: z.number().min(-40).max(0).optional() }), async ({ assetId, expectedRevision, requestId, runId, target }) => {
+    const outcome = await studio.normalize(assetId, { expectedRevision, requestId, runId, actor: 'agent' }, { target });
+    return levelReply(outcome, { level: outcome.level });
   });
   tool('balance_mix', `Balance the tracks of a song by role in one step: each track's own RMS is measured and its volume set so the roles sit where the Sound Guide wants them, relative to the melody (or reference): ${Object.entries(ROLE_BALANCE).map(([role, offset]) => `${role} ${offset}`).join(', ')} dB. Roles come from set_plan, else they are guessed from register and polyphony. targets overrides the offset of single tracks (dB against the reference). With normalize (default true) the master gain then brings the song to its LUFS target. One revision; inspect afterwards and fine-tune by ear-free reasoning.`, assetIdInput.extend({
     ...editInput, targets: z.record(identifier, z.number().min(-40).max(12)).optional(), reference: identifier.optional(), normalize: z.boolean().optional(), target: z.number().min(-40).max(0).optional(),
-  }), async input => {
-    const balance = await studio.balanceTracks(input.assetId, input.targets, input.reference);
-    const operations = [...balance.operations];
-    let level: Awaited<ReturnType<Studio['gainFor']>> | undefined;
-    if (input.normalize !== false) {
-      const { asset, revision } = store.getAsset(input.assetId);
-      const candidate = operations.length ? applyOperations(revision.document, operations, { allowMixChanges: true }).document : revision.document;
-      level = await studio.gainFor(asset.projectId, candidate, input.target);
-      if (level.gain !== candidate.master.gain) operations.push({ op: 'set_master', gain: level.gain });
-    }
-    if (!operations.length) return { changed: false, tracks: balance.tracks, reference: balance.reference, ...(level ? { level } : {}) };
-    return { ...commit(input.assetId, input, operations, 'Mix balanced'), tracks: balance.tracks, reference: balance.reference, ...(level ? { level } : {}) };
+  }), async ({ assetId, expectedRevision, requestId, runId, ...options }) => {
+    const outcome = await studio.balance(assetId, { expectedRevision, requestId, runId, actor: 'agent' }, options);
+    return levelReply(outcome, { tracks: outcome.tracks, reference: outcome.reference, ...(outcome.level ? { level: outcome.level } : {}) });
   });
   tool('apply_mix_preset', `Give a song the mix of a style in one step: ${MIX_PRESET_NAMES.map(name => `${name} (${MIX_PRESETS[name].description})`).join('; ')}. Sets reverb and delay sends per role, insert effects (a low cut on everything but bass and drums, EQ, compression, ducking under the drum track) and the master effects; then, unless switched off, balances the volumes by role (balance) and brings the master to the LUFS target (normalize). Roles come from set_plan, else they are guessed. One revision; every value stays editable.`, assetIdInput.extend({
     ...editInput, preset: z.enum(MIX_PRESET_NAMES as [string, ...string[]]), balance: z.boolean().optional(), normalize: z.boolean().optional(),
-  }), async input => {
-    const { asset, revision } = store.getAsset(input.assetId);
-    if (revision.document.kind !== 'music') throw new AppError('WRONG_KIND', 'Mix presets are for songs.');
-    const scope = { allowMixChanges: true };
-    const roles = studio.roles(revision.document);
-    let operations = mixPresetOperations(revision.document, input.preset, roles);
-    let candidate = applyOperations(revision.document, operations, scope).document as MusicDocument;
-    if (input.balance !== false) {
-      const { reference, targets } = mixPresetBalance(candidate, input.preset, roles);
-      const balance = await studio.balanceTracks(input.assetId, targets, reference, candidate);
-      operations = [...operations, ...balance.operations];
-      if (balance.operations.length) candidate = applyOperations(candidate, balance.operations, scope).document as MusicDocument;
-    }
-    let level: Awaited<ReturnType<Studio['gainFor']>> | undefined;
-    if (input.normalize !== false) {
-      level = await studio.gainFor(asset.projectId, candidate);
-      if (level.gain !== candidate.master.gain) operations.push({ op: 'set_master', gain: level.gain });
-    }
-    return { ...commit(input.assetId, input, operations, `Mix preset ${input.preset}`), ...(level ? { level } : {}) };
+  }), async ({ assetId, expectedRevision, requestId, runId, ...options }) => {
+    const outcome = await studio.applyMixPreset(assetId, { expectedRevision, requestId, runId, actor: 'agent' }, options);
+    return levelReply(outcome, outcome.level ? { level: outcome.level } : {});
   });
   tool('list_revisions', 'List immutable revisions, newest first. inspect_asset can analyse a selected revision. Restoring creates a new revision and preserves history.', assetIdInput, input => ({ revisions: store.listRevisions(input.assetId).map(rev => ({ id: rev.id, parentId: rev.parentId, label: rev.label, actor: rev.actor, createdAt: rev.createdAt, info: rev.validation.info, valid: rev.validation.valid })) }), true);
   tool('restore_revision', 'Restore an earlier whole-asset state as a new revision. This is a global history operation, not a scoped edit.', schema.restoreInput.extend({ assetId: identifier }), ({ assetId, ...input }) => detailSummary(store.restore(assetId, input)));

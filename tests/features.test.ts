@@ -89,44 +89,48 @@ describe('composing with a plan', () => {
     const rows = (await call<{ rows: { bar: number; offGrid?: Record<string, string> }[] }>(app, 'read_score', { assetId: song.assetId, bars: { from: 19, to: 19 }, revisionId: strummed.revisionId })).rows;
     expect(rows[0].offGrid?.lead).toMatch(/^(C4|E4)@1\.\d+/);
   });
-  it('normalizes loudness and balances the mix by role in one revision each', async () => {
-    const app = await open();
-    const { id } = await project(app);
-    const song = await plannedSong(app, id);
-    const normalized = await call<{ revisionId: string; level: { after: number; target: number; unit: string } }>(app, 'normalize_loudness', { assetId: song.assetId, expectedRevision: song.revisionId, requestId: 'norm' });
-    expect(normalized.level.unit).toBe('LUFS');
-    expect(Math.abs(normalized.level.after - normalized.level.target)).toBeLessThan(0.6);
-    const again = await call<{ changed?: boolean; revisionId: string }>(app, 'normalize_loudness', { assetId: song.assetId, expectedRevision: normalized.revisionId, requestId: 'norm-again' });
-    expect(again).toMatchObject({ changed: false, revisionId: normalized.revisionId });
-    const balanced = await call<{ revisionId: string; tracks: { id: string; role: string }[]; reference: string }>(app, 'balance_mix', { assetId: song.assetId, expectedRevision: normalized.revisionId, requestId: 'balance' });
-    expect(balanced.reference).toBe('lead');
-    expect(balanced.tracks.find(track => track.id === 'bass')?.role).toBe('bass');
-    const detail = await call<{ revision: { label: string } }>(app, 'get_asset', { assetId: song.assetId });
-    expect(detail.revision.label).toBe('Mix balanced');
-    // The editor's button does the same through REST; pressed again on target, it makes no revision.
-    const press = async (expectedRevision: string, requestId: string) =>
-      (await app.inject({ method: 'POST', url: `/api/assets/${song.assetId}/normalize`, payload: { expectedRevision, requestId } })).json() as { revisionId: string; changed?: boolean };
-    const first = await press(balanced.revisionId, 'rest-1');
-    expect(await press(first.revisionId, 'rest-2')).toMatchObject({ changed: false, revisionId: first.revisionId });
-  });
 });
 
-describe('mix presets', () => {
-  it('sets sends, inserts and master effects by role, then balances and normalizes', async () => {
+// What the level actions do is tested at Studio's interface (levels.test.ts); here only the replies of the tools and routes.
+describe('level tools and routes', () => {
+  const compact = ['assetId', 'revisionId', 'parentId', 'label', 'info', 'diff', 'validation'];
+  it('answer agents over MCP and the editor over REST; balance_mix names the head when nothing changes and reports a stale revision', async () => {
     const app = await open();
     const { id } = await project(app);
     const song = await plannedSong(app, id);
-    const result = await call<{ revisionId: string; level: { unit: string } }>(app, 'apply_mix_preset', { assetId: song.assetId, expectedRevision: song.revisionId, requestId: 'mix', preset: 'synthwave' });
-    expect(result.level.unit).toBe('LUFS');
-    const detail = await call<{ revision: { label: string; document: MusicDocument } }>(app, 'get_asset', { assetId: song.assetId, includePatches: true });
-    const tracks = new Map(detail.revision.document.tracks.map(track => [track.id, track]));
-    expect(detail.revision.label).toBe('Mix preset synthwave');
-    expect(tracks.get('bass')!.inserts?.duck).toMatchObject({ source: 'drums', amount: 6 });
-    expect(tracks.get('lead')!.sends.reverb).toBe(0.3);
-    expect(tracks.get('lead')!.inserts?.eq).toMatchObject({ lowGain: -12, lowFreq: 180 });
-    expect(tracks.get('drums')!.inserts?.eq).toBeUndefined();
-    expect(detail.revision.document.master.reverb.size).toBe(0.75);
-    expect(detail.revision.document.master.delay.time).toBe(0.375);
+    const tool = <T = Record<string, unknown>>(name: string, args: Record<string, unknown>) => call<T & { revisionId: string }>(app, name, { assetId: song.assetId, ...args });
+    const normalized = await tool('normalize_loudness', { expectedRevision: song.revisionId, requestId: 'norm' });
+    expect(Object.keys(normalized)).toEqual([...compact, 'level']);
+    expect(Object.keys(await tool('normalize_loudness', { expectedRevision: normalized.revisionId, requestId: 'norm-again' }))).toEqual(['changed', 'revisionId', 'level']);
+    const balanced = await tool('balance_mix', { expectedRevision: normalized.revisionId, requestId: 'balance' });
+    expect(Object.keys(balanced)).toEqual([...compact, 'tracks', 'reference', 'level']);
+    const again = await tool('balance_mix', { expectedRevision: balanced.revisionId, requestId: 'balance-again' });
+    expect(Object.keys(again)).toEqual(['changed', 'revisionId', 'tracks', 'reference', 'level']);
+    expect(again).toMatchObject({ changed: false, revisionId: balanced.revisionId, reference: 'lead' });
+    expect(await callError(app, 'balance_mix', { assetId: song.assetId, expectedRevision: song.revisionId, requestId: 'balance-stale' })).toMatchObject({ code: 'REVISION_CONFLICT', status: 409 });
+    // The editor's level buttons: a human edits, and the balance reply carries no reference.
+    const press = async (action: 'normalize' | 'balance', payload: Record<string, unknown>) => {
+      const response = await app.inject({ method: 'POST', url: `/api/assets/${song.assetId}/${action}`, payload });
+      return { status: response.statusCode, body: response.json() as Record<string, unknown> & { revisionId: string } };
+    };
+    const quieter = (await press('normalize', { expectedRevision: balanced.revisionId, requestId: 'rest-1', target: -18 })).body;
+    expect(Object.keys(quieter)).toEqual([...compact, 'level']);
+    expect(quieter.label).toBe('Normalized to -18 LUFS');
+    expect(Object.keys((await press('normalize', { expectedRevision: quieter.revisionId, requestId: 'rest-2', target: -18 })).body)).toEqual(['changed', 'revisionId', 'level']);
+    const louder = (await press('balance', { expectedRevision: quieter.revisionId, requestId: 'rest-3' })).body;
+    expect(Object.keys(louder)).toEqual([...compact, 'tracks', 'level']);
+    expect(Object.keys((await press('balance', { expectedRevision: louder.revisionId, requestId: 'rest-4' })).body)).toEqual(['changed', 'revisionId', 'tracks', 'level']);
+    expect((await press('balance', { expectedRevision: song.revisionId, requestId: 'rest-5' })).status).toBe(409);
+    expect((await call<{ revision: { actor: string; label: string } }>(app, 'get_asset', { assetId: song.assetId })).revision).toMatchObject({ actor: 'human', label: 'Mix balanced' });
+  });
+
+  it('apply a mix preset over MCP and refuse a preset that does not exist', async () => {
+    const app = await open();
+    const { id } = await project(app);
+    const song = await plannedSong(app, id);
+    const result = await call<{ revisionId: string; label: string }>(app, 'apply_mix_preset', { assetId: song.assetId, expectedRevision: song.revisionId, requestId: 'mix', preset: 'synthwave' });
+    expect(Object.keys(result)).toEqual([...compact, 'level']);
+    expect(result.label).toBe('Mix preset synthwave');
     const unknown = await rpc<ToolResult>(app, 'tools/call', { name: 'apply_mix_preset', arguments: { assetId: song.assetId, expectedRevision: result.revisionId, requestId: 'mix-2', preset: 'nope' } });
     expect(unknown.isError).toBe(true);
   });

@@ -27,6 +27,7 @@
 | Files | WAV and MIDI bytes match golden files; MIDI carries GM programs, a second port past 15 tracks and the mode, and an import keeps the longest tempo, the main metre and pickups and snaps notes near the grid; WAV loop points round-trip; Ogg keeps the exact frame count. |
 | Store | Revisions, idempotency and runs survive a restart; interrupted runs resume; deleting a project removes everything that belongs to it. |
 | Service | REST and MCP share validation; optimistic concurrency and idempotent retries; host and origin checks; MCP can be stopped and started; sessions report their agent. |
+| Level actions | Normalize, balance and mix presets commit one revision through Studio with their label and actor, make none when nothing changes on the head and report `REVISION_CONFLICT` on a stale revision; balance and presets refuse sound effects; the tools and the editor's routes keep their reply shapes. |
 | Run gate | Any edit clears the inspection; finishing needs an inspection of the head revision without technical errors and a review without open issues. |
 | Editors | Slider scales, note and drum edits, arrangement moves and audition sounds are computed by pure helpers and checked against the real engine. |
 | Interface texts | Every text has an English translation and no unused one remains; server messages translate into German. |
