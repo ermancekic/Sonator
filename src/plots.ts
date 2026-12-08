@@ -83,7 +83,7 @@ const GLYPHS: Record<string, string> = {
   '=': '00000 00000 11111 00000 11111 00000 00000', _: '00000 00000 00000 00000 00000 00000 11111',
   "'": '00100 00100 01000 00000 00000 00000 00000', '!': '00100 00100 00100 00100 00100 00000 00100',
   '?': '01110 10001 00001 00010 00100 00000 00100', '*': '00000 00100 10101 01110 10101 00100 00000',
-  '|': '00100 00100 00100 00100 00100 00100 00100',
+  '|': '00100 00100 00100 00100 00100 00100 00100', '&': '01100 10010 10100 01000 10101 10010 01101',
 };
 const FONT = new Map(Object.entries(GLYPHS).map(([char, rows]) => [char, rows.split(' ').map(row => parseInt(row, 2))]));
 const glyph = (char: string) => FONT.get(char) ?? FONT.get(char.toUpperCase()) ?? null;
@@ -140,7 +140,8 @@ function timeAxis(canvas: Canvas, x: number, y: number, width: number, height: n
 const AXIS_SCALE = 2;
 
 const MAGMA: Color[] = [[0, 0, 4], [59, 15, 112], [182, 54, 121], [251, 136, 97], [252, 253, 191]];
-function heat(value: number): Color {
+/** The spectrogram palette (magma): 0 is black, 1 pale yellow. */
+export function heat(value: number): Color {
   const v = Math.min(1, Math.max(0, value)) * (MAGMA.length - 1);
   const i = Math.min(MAGMA.length - 2, Math.floor(v)), f = v - i;
   const a = MAGMA[i], b = MAGMA[i + 1];
